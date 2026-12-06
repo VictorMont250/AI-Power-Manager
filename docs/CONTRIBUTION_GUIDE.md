@@ -34,7 +34,7 @@ cd smart-home-ai-agent
 ## 3. Add the Original Repository as Upstream
 
 ```bash
-git remote add upstream https://github.com/ORIGINAL_OWNER/smart-home-ai-agent.git
+git remote add upstream https://github.com/VictorMont250/AI-Power-Manager.git
 ```
 
 Verify remotes:
