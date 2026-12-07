@@ -1,29 +1,36 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
+import Link from "next/link";
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
-export const metadata: Metadata = {
-  title: "Smart House",
-  description: "Smart house dashboard",
-};
-
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function PlatformLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
-    </html>
+    <div className="min-h-screen flex">
+      <aside className="w-64 border-r p-6">
+        <h2 className="text-xl font-bold mb-8">
+          Smart House
+        </h2>
+
+        <nav>
+          <ul className="space-y-4">
+            <li>
+              <Link href="/">Dashboard</Link>
+            </li>
+            <li>
+              <Link href="/runs">Runs</Link>
+            </li>
+            <li>
+              <Link href="/policies">Policies</Link>
+            </li>
+          </ul>
+        </nav>
+      </aside>
+
+      <section className="flex-1 p-8">
+        {children}
+      </section>
+    </div>
   );
 }
