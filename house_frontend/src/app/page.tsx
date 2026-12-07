@@ -1,3 +1,13 @@
+import { mockRuns } from "@/lib/mock_data"
+
 export default function Home() {
-  return <main>Smart House Dashboard</main>;
+  return (
+    <>
+      {mockRuns.map((run) => (
+        <div key={run.id}>
+          {run.id}: {run.status}
+        </div>
+      ))}
+    </>
+  );
 }
