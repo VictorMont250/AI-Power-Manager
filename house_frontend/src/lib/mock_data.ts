@@ -1,6 +1,6 @@
-import type { RunSummary } from "./types";
+import type { Run } from "@/types/run";
 
-export const mockRuns: RunSummary[] = [
+export const mockRuns: Run[] = [
   {
     id: "train_2026_001",
     runType: "training",
@@ -56,7 +56,7 @@ export const mockRuns: RunSummary[] = [
   {
     id: "eval_2026_003",
     runType: "evaluation",
-    status: "queued",
+    status: "pending",
     policyVersion: "ppo-v1",
     seed: 102,
     createdAt: "2026-12-10T09:00:00Z",
