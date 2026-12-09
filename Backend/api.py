@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-AI House API — 하나의 API로 통합한 스마트홈 에너지 데이터 서비스 (stdlib only)
+AI House API — one API that unifies smart-home energy data (stdlib only)
 
-통합 데이터:
-  1. 바깥 온도: Open-Meteo (예보 + 과거 아카이브, 핼리팩스 44.6488,-63.5752)
-  2. 전기요금: Nova Scotia Power 공식 요금표 (2026-05-01 기준)
-     - standard: 19.128c/kWh 종일 + 기본료 $20.08/월
-     - tou (Time-of-Use 파일럿): 겨울(11/1~3/31) 평일 피크 07-11·17-21시 37.321c,
-       비피크 19.128c, 주말·공휴일 비피크 / 비겨울(4/1~10/31) 종일 13.213c
-     - tod (Time-of-Day, 축열식): 겨울 평일 07-12·16-23시 25.188c, 12-16시 20.263c,
-       23-07시 12.436c / 그 외 기간 평일 07-23시 20.263c, 주말 종일 12.436c
-  3. 구역별 사용량 모델: 침실1·침실2·거실 — 히트펌프(외기온 COP 곡선) + 조명 + 기본부하
-  4. 제어 추천: 예보 기온 + 요금 시간대를 결합한 구역별 자동 조절안
+Integrated data:
+  1. Outdoor temperature: Open-Meteo (forecast + historical archive, Halifax 44.6488,-63.5752)
+  2. Electricity rates: official Nova Scotia Power tariff (as of 2026-05-01)
+     - standard: 19.128c/kWh all day + $20.08/month base charge
+     - tou (Time-of-Use pilot): winter (Nov 1-Mar 31) weekday peak 07-11 & 17-21 at 37.321c,
+       off-peak 19.128c, weekends/holidays off-peak / non-winter (Apr 1-Oct 31) 13.213c all day
+     - tod (Time-of-Day, electric thermal storage): winter weekdays 07-12 & 16-23 at 25.188c, 12-16 at 20.263c,
+       23-07 at 12.436c / other periods weekdays 07-23 at 20.263c, weekends 12.436c all day
+  3. Per-zone usage model: bedroom 1, bedroom 2, living room — heat pump (COP curve vs outdoor temp) + lighting + base load
+  4. Control recommendations: per-zone automatic adjustments combining forecast temperatures and rate periods
 
-엔드포인트:
+Endpoints:
   GET /health
   GET /api/v1/zones
   GET /api/v1/weather/current
@@ -22,12 +22,12 @@ AI House API — 하나의 API로 통합한 스마트홈 에너지 데이터 서
   GET /api/v1/price?plan=tou&at=2026-12-07T08:00
   GET /api/v1/timeline?date=2026-12-07&plan=tou
   GET /api/v1/control?plan=tou
-  GET /api/v1/model            (ML 모델 정보 + 테스트셋 지표)
-  GET /api/v1/predict?date=2026-12-07&plan=tou  (ML 예측 vs 물리 모델 비교)
+  GET /api/v1/model            (ML model info + test-set metrics)
+  GET /api/v1/predict?date=2026-12-07&plan=tou  (ML prediction vs physics model comparison)
 
-체크오프 대응: P1/P2 RatePlan 클래스 계층, P3 입력 검증(400), P4 모델 파일
-없어도 graceful, M1 train_model.py 데이터 준비, M2 scikit-learn 학습,
-M3 테스트셋 지표(metrics.json), M4 저장된 모델 로드만 (재학습 없음).
+Check-off coverage: P1/P2 RatePlan class hierarchy, P3 input validation (400), P4 graceful
+behaviour when the model file is missing, M1 data prep in train_model.py, M2 scikit-learn training,
+M3 test-set metrics (metrics.json), M4 load-only use of the saved model (no retraining).
 """
 import json, math, os, time, urllib.request, urllib.parse
 from datetime import datetime, timedelta, date
@@ -40,12 +40,12 @@ LOCAL = ZoneInfo(TZ)
 def now_local():
     return datetime.now(LOCAL).replace(tzinfo=None)
 CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "weather_cache.json")
-CACHE_TTL = 1800  # 30분
+CACHE_TTL = 1800  # 30 minutes
 
-# ---------- 요금 (Nova Scotia Power, cents/kWh) ----------
-# P1/P2: RatePlan 베이스 클래스 + 요금제별 서브클래스 3종 (캡슐화)
+# ---------- Rates (Nova Scotia Power, cents/kWh) ----------
+# P1/P2: RatePlan base class + one subclass per rate plan (encapsulation)
 class RatePlan:
-    """요금제 베이스 클래스. 서브클래스는 price_at(dt)만 구현한다."""
+    """Base class for rate plans. Subclasses only implement price_at(dt)."""
     name = "base"
     base_monthly_cad = 20.08
 
@@ -61,8 +61,8 @@ class StandardPlan(RatePlan):
 
 
 class TouPlan(RatePlan):
-    """Time-of-Use 파일럿: 겨울(11/1~3/31) 평일 피크 07-11·17-21시 37.321c,
-    비피크 19.128c, 주말·공휴일 비피크 / 비겨울 종일 13.213c"""
+    """Time-of-Use pilot: winter (Nov 1-Mar 31) weekday peak 07-11 & 17-21 at 37.321c,
+    off-peak 19.128c, weekends/holidays off-peak / non-winter 13.213c all day"""
     name = "tou"
 
     def price_at(self, dt):
@@ -79,8 +79,8 @@ class TouPlan(RatePlan):
 
 
 class TodPlan(RatePlan):
-    """Time-of-Day (축열식): 겨울 평일 07-12·16-23시 25.188c, 12-16시 20.263c,
-    23-07시 12.436c / 그 외 기간 평일 07-23시 20.263c, 주말 종일 12.436c"""
+    """Time-of-Day (electric thermal storage): winter weekdays 07-12 & 16-23 at 25.188c, 12-16 at 20.263c,
+    23-07 at 12.436c / other periods weekdays 07-23 at 20.263c, weekends 12.436c all day"""
     name = "tod"
 
     def price_at(self, dt):
@@ -116,7 +116,7 @@ PLANS = {
     "tod": {"name": "Time-of-Day (ETS)", "base_monthly_cad": 20.08},
 }
 
-# ---------- 구역·기기 모델 (팀 문서 v1.1: 방 2개 — living + bedroom) ----------
+# ---------- Zone/device model (team spec v1.1: 2 rooms — living + bedroom) ----------
 ZONES = [
     {"id": "living", "name": "Living Room", "loss_kw_per_c": 0.095,
      "setpoint_day": 21.0, "setpoint_night": 19.0, "light_kw": 0.06,
@@ -126,10 +126,10 @@ ZONES = [
      "light_hours": [6, 7, 21, 22]},
 ]
 ROOM_IDS = [z["id"] for z in ZONES]
-BASE_KW = 0.05  # 구역당 상시 기본부하 (대기전력 등)
+BASE_KW = 0.05  # always-on base load per zone (standby power etc.)
 
-# ---------- 재실(Occupancy) — 팀 문서 v1.1 Appendix D ----------
-# 재실은 환경 상태이며 정책의 행동이 아니다. 시나리오는 버전 관리 대상.
+# ---------- Occupancy — team spec v1.1 Appendix D ----------
+# Occupancy is environment state, not a policy action. Scenarios are version-controlled.
 SCENARIOS = {
     "routine": {"name": "Normal daily routine",
                 "description": "Weekdays: bedroom occupied overnight (sleep), living room "
@@ -140,11 +140,11 @@ SCENARIOS = {
                "description": "Nobody home all day; away-mode safety envelope applies "
                               "(freeze protection, heating held at 15 C)."},
 }
-AWAY_HEAT_C = 15.0     # 부재 시 동파 방지 하한 (Appendix D away envelope)
-UNOCC_SETBACK_C = 2.0  # 집에 있지만 비어 있는 방의 셋백 폭
+AWAY_HEAT_C = 15.0     # freeze-protection floor while away (Appendix D away envelope)
+UNOCC_SETBACK_C = 2.0  # setback for a room that is empty while someone is home
 
 def occupancy_at(scenario, dt):
-    """dt 시각의 방별 재실 상태 {'bedroom': bool, 'living': bool, 'anyone_home': bool}"""
+    """Per-room occupancy at time dt: {'bedroom': bool, 'living': bool, 'anyone_home': bool}"""
     if scenario not in SCENARIOS:
         raise ValueError("unknown scenario '%s' - valid: %s"
                          % (scenario, ", ".join(sorted(SCENARIOS))))
@@ -155,20 +155,20 @@ def occupancy_at(scenario, dt):
     if scenario == "home" or dt.weekday() >= 5:
         living = 7 <= h < 23
         anyone = True
-    else:  # routine 평일: 09-17시 외출 (workday absence)
+    else:  # routine weekday: away 09-17 (workday absence)
         living = (7 <= h < 9) or (17 <= h < 23)
         anyone = living or bedroom
     return {"bedroom": bedroom, "living": living, "anyone_home": anyone}
 
 def cop(t_out):
-    """히트펌프 COP 곡선: 외기 10도 3.8 / 0도 3.0 / -10도 2.2 수준"""
+    """Heat-pump COP curve: about 3.8 at 10 C outdoors / 3.0 at 0 C / 2.2 at -10 C"""
     return max(1.6, min(4.2, 3.0 + 0.08 * t_out))
 
 def zone_setpoint(zone, hour):
     return zone["setpoint_day"] if 6 <= hour < 23 else zone["setpoint_night"]
 
 def effective_setpoint(zone, hour, occ):
-    """재실 반영 목표온도: 재실 방은 기본 셋포인트, 빈 방은 셋백, 전원 부재 시 동파 방지 하한."""
+    """Occupancy-aware target temperature: occupied rooms use the base setpoint, empty rooms get a setback, and a fully empty house drops to the freeze-protection floor."""
     sp = zone_setpoint(zone, hour)
     if occ is None:
         return sp
@@ -179,8 +179,8 @@ def effective_setpoint(zone, hour, occ):
     return sp
 
 def zone_hour_kw(zone, t_out, hour, occ=None):
-    """해당 시간 구역 소비전력(kW) = 난방(히트펌프) + 조명 + 기본부하.
-    조명은 재실 중일 때만 켜진다 (Appendix D). occ=None이면 전원 재실로 간주."""
+    """Zone power draw (kW) for that hour = heating (heat pump) + lighting + base load.
+    Lights are on only while the room is occupied (Appendix D). occ=None treats everyone as home."""
     if occ is None:
         occ = {"bedroom": True, "living": True, "anyone_home": True}
     t_in = effective_setpoint(zone, hour, occ)
@@ -190,18 +190,18 @@ def zone_hour_kw(zone, t_out, hour, occ=None):
     light_kw = zone["light_kw"] if (hour in zone["light_hours"] and occ[zone["id"]]) else 0.0
     return heat_kw + light_kw + BASE_KW, heat_kw, light_kw
 
-# ---------- 쾌적도 (팀 문서 §3.6/§5: comfort band 20-23 C, 0-100점) ----------
+# ---------- Comfort (team spec §3.6/§5: comfort band 20-23 C, scored 0-100) ----------
 COMFORT_BAND = (20.0, 23.0)
 
 def comfort_score(t_in):
-    """실내온도의 쾌적 점수 0-100. 밴드 안이면 100, 벗어난 거리 1도마다 -25."""
+    """Comfort score 0-100 for an indoor temperature. 100 inside the band, minus 25 per degree outside it."""
     lo, hi = COMFORT_BAND
     if lo <= t_in <= hi:
         return 100.0
     dist = (lo - t_in) if t_in < lo else (t_in - hi)
     return max(0.0, 100.0 - 25.0 * dist)
 
-# ---------- 날씨 (Open-Meteo, 캐시) ----------
+# ---------- Weather (Open-Meteo, cached) ----------
 def _fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "ai-house-api/1.0"})
     with urllib.request.urlopen(req, timeout=20) as r:
@@ -222,7 +222,7 @@ def _save_cache(c):
         pass
 
 def weather_series(kind, start_d, end_d):
-    """kind: 'forecast'|'archive' — {iso_hour: temp_c} 반환 (캐시 사용)"""
+    """kind: 'forecast'|'archive' — returns {iso_hour: temp_c} (uses the cache)"""
     key = "%s:%s:%s" % (kind, start_d, end_d)
     cache = _load_cache()
     ent = cache.get(key)
@@ -246,7 +246,7 @@ def weather_series(kind, start_d, end_d):
     return data
 
 def temps_for_date(d):
-    """해당 날짜 24시간 외기온 dict {hour: temp}. 과거=아카이브, 오늘 이후=예보."""
+    """Outdoor temperatures for one date as {hour: temp} over 24 hours. Past dates use the archive; today onwards uses the forecast."""
     today = now_local().date()
     if d < today:
         s = weather_series("archive", d.isoformat(), d.isoformat())
@@ -259,7 +259,7 @@ def temps_for_date(d):
             out[h] = s[k]
     return out
 
-# ---------- 타임라인 (정제 통합 데이터) ----------
+# ---------- Timeline (cleaned, integrated data) ----------
 def build_timeline(d, plan, scenario="routine"):
     temps = temps_for_date(d)
     rows = []
@@ -289,14 +289,14 @@ def build_timeline(d, plan, scenario="routine"):
             "summary": {"total_kwh": round(tot_kwh, 2), "total_cost_cad": round(tot_cost / 100.0, 2),
                         "avg_outdoor_c": round(sum(temps.values()) / len(temps), 1) if temps else None}}
 
-# ---------- 제어 추천 ----------
+# ---------- Control recommendations ----------
 def build_control(plan):
     now = now_local()
     today = now.date()
     temps_today = temps_for_date(today)
     temps_tmr = temps_for_date(today + timedelta(days=1))
     cur_price, cur_period = price_at(plan, now)
-    # 앞으로 6시간 안에 피크가 시작되는가
+    # does a peak period start within the next 6 hours?
     peak_in = None
     for i in range(1, 7):
         _, p = price_at(plan, now + timedelta(hours=i))
@@ -321,7 +321,7 @@ def build_control(plan):
             reason = "Cold snap tomorrow morning (%.0f C) — heat-pump efficiency drops, so hold steady instead of a deep setback." % tmr_min
         recs.append({"zone": z["id"], "name": z["name"], "action": action,
                      "setpoint_c": sp + adj, "adjust_c": adj, "reason": reason})
-    # 절감 추정: 피크 시간 난방 부하를 비피크 단가로 옮겼을 때 차이
+    # savings estimate: peak-hour heating load repriced at the off-peak rate
     saving = None
     if cur_period == "peak" and t_now is not None:
         kw = sum(zone_hour_kw(z, t_now, now.hour, occ_now)[1] for z in ZONES)
@@ -332,9 +332,9 @@ def build_control(plan):
             "peak_starts_in_hours": peak_in, "tomorrow_morning_min_c": tmr_min,
             "recommendations": recs, "est_saving_cad_per_hour": saving}
 
-# ---------- ML 예측 모델 (scikit-learn) ----------
-# M4: 앱은 저장된 모델(model.pkl)을 로드만 한다 — 재학습 없음.
-# 파일이 없거나 깨졌으면 loaded=False로 gracefully 동작한다 (P4).
+# ---------- ML prediction model (scikit-learn) ----------
+# M4: the app only loads the saved model (model.pkl) — no retraining.
+# If the file is missing or corrupt, it degrades gracefully with loaded=False (P4).
 import pickle
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -345,7 +345,7 @@ FEATURES = ["outdoor_c", "hour", "month", "weekday", "price_cents", "is_peak",
 
 
 class EnergyModel:
-    """학습 완료된 모델 파일을 로드해 예측만 수행하는 클래스 (캡슐화)."""
+    """Loads a trained model file and only runs predictions (encapsulation)."""
 
     def __init__(self, model_path=MODEL_PATH, metrics_path=METRICS_PATH):
         self._model = None
@@ -375,8 +375,8 @@ ENERGY_MODEL = EnergyModel()
 
 
 def ml_features(t_out, dt, cents, period, zone):
-    """학습(train_model.py)과 반드시 같은 순서·정의의 피처 벡터.
-    셋포인트·조명은 routine 재실 시나리오 기준 유효값 (문서 v1.1)."""
+    """Feature vector — must use the exact same order and definition as training (train_model.py).
+    Setpoint and lighting use effective values under the routine occupancy scenario (spec v1.1)."""
     occ = occupancy_at("routine", dt)
     return [t_out, dt.hour, dt.month, dt.weekday(), cents,
             1 if period in ("peak", "on-peak") else 0,
@@ -414,13 +414,13 @@ def build_predict(d, plan):
                 "predicted_cost_cad": round(pred_cost / 100.0, 2) if ENERGY_MODEL.loaded else None}}
 
 
-# ---------- 시뮬레이션 코어 (팀 문서 §5/§6: 궤적·평가) ----------
+# ---------- Simulation core (team spec §5/§6: trajectories & evaluation) ----------
 ENV_VERSION = "smart-house-env-v1.1"
 SCORING_VERSION = "score-v1"
 
 def simulate_day(d, plan, scenario="routine", temps=None, overrides=None):
-    """하루 24시간을 시간 단위로 시뮬레이션한다 (실내온도 동역학 + 서모스탯 데드밴드).
-    반환: (frames, hvac_starts) — frames는 문서 §6 PlaybackFrame 형태.
+    """Simulate one day hour by hour (indoor-temperature dynamics + thermostat deadband).
+    Returns: (frames, hvac_starts) — frames follow the §6 PlaybackFrame shape.
     overrides: {hour: {room_id: {"light": bool, "mode": str, "target": float}}}"""
     if temps is None:
         temps = temps_for_date(d)
@@ -507,7 +507,7 @@ def season_of(month):
             9: "fall", 10: "fall", 11: "fall"}[month]
 
 def build_observation(d, hour, plan, scenario="routine"):
-    """팀 문서 §3.2 관측 스키마 (obs-v1). 정책에게는 쾌적 점수·요금을 노출하지 않는다."""
+    """Team spec §3.2 observation schema (obs-v1). Comfort scores and prices are not exposed to the policy."""
     frames, _ = simulate_day(d, plan, scenario)
     f = frames[hour]
     dt = datetime(d.year, d.month, d.day, hour)
@@ -525,7 +525,7 @@ def build_observation(d, hour, plan, scenario="routine"):
             "rooms": rooms, "occupancy": f["occupancy"]}
 
 def build_year_evaluation(year, plan, scenario="routine"):
-    """팀 문서 §5: 1년 8,760시간 평가 — 월별 리포트 12개 + 연간 요약 (규칙 기반 베이스라인)."""
+    """Team spec §5: full-year 8,760-hour evaluation — 12 monthly reports + an annual summary (rule-based baseline)."""
     start = date(year, 1, 1)
     n_days = (date(year, 12, 31) - start).days + 1
     series = weather_series("archive", start.isoformat(), date(year, 12, 31).isoformat())
@@ -581,14 +581,14 @@ def build_year_evaluation(year, plan, scenario="routine"):
             "comfort_band_c": list(COMFORT_BAND), "monthly_reports": reports,
             "annual_summary": annual}
 
-# ---------- 명령 검증·적용 (팀 문서 §3.5) ----------
+# ---------- Command validation & application (team spec §3.5) ----------
 HVAC_MODES = ("off", "heat", "cool", "auto")
 SETPOINT_RANGE = (16.0, 28.0)
 DECISION_LOG = []
 
 def validate_commands(cmds):
-    """타입드 명령 목록 검증. 반환: (overrides, errors) — 오류가 있으면 overrides는 None.
-    알 수 없는 방·모드·명령은 강제 변환하지 않고 구조화된 오류로 거부한다 (§3.5)."""
+    """Validate a list of typed commands. Returns: (overrides, errors) — overrides is None when there are errors.
+    Unknown rooms, modes, or commands are rejected with structured errors instead of being coerced (§3.5)."""
     if not isinstance(cmds, list):
         return None, [{"index": None, "message": "'commands' must be a list"}]
     errors = []
@@ -632,7 +632,7 @@ def validate_commands(cmds):
     return per_room, []
 
 def apply_commands(body):
-    """검증된 명령을 해당 시각의 시뮬레이션 스텝에 적용하고 결과 프레임을 돌려준다."""
+    """Apply validated commands to the simulation step at that time and return the resulting frame."""
     d_raw = body.get("date", now_local().date().isoformat())
     try:
         d = date.fromisoformat(d_raw)
@@ -701,7 +701,7 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         one = lambda k, d=None: (q.get(k) or [d])[0]
-        # P3: 입력 검증 — 잘못된 값은 400 + 명확한 메시지로 응답한다
+        # P3: input validation — invalid values get a 400 with a clear message
         def valid_plan():
             p = one("plan", "tou")
             if p not in PLANS:

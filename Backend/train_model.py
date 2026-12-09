@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-AI House — ML 모델 학습 스크립트 (M1 데이터 준비 / M2 학습 / M3 평가 / M4 저장)
+AI House — ML model training script (M1 data prep / M2 training / M3 evaluation / M4 save)
 
-데이터: Open-Meteo 아카이브의 지난 365일 시간별 실측 기온(핼리팩스) +
-NS Power 요금표 + 구역 물리 모델(히트펌프 COP 곡선)로 만든 시간대별·구역별
-에너지 사용량 데이터셋. 결측 기온 행은 제거하고 dataset.csv로 저장한다.
+Data: measured hourly temperatures for the past 365 days from the Open-Meteo
+archive (Halifax) + the NS Power tariff + a per-zone physics model (heat-pump
+COP curve), combined into an hourly per-zone energy-use dataset. Rows with missing temperatures are dropped; the result is saved as dataset.csv.
 
-모델: scikit-learn RandomForestRegressor — 피처는 api.ml_features와 동일 정의.
-평가는 train/test 분리(80/20, seed 42) 후 테스트셋 MAE·RMSE·R2를 metrics.json에 기록.
-모델은 model.pkl로 저장하고, api.py는 이 파일을 로드만 한다 (재학습 없음).
+Model: scikit-learn RandomForestRegressor — features use the exact same definition as api.ml_features.
+Evaluation: 80/20 train/test split (seed 42); test-set MAE/RMSE/R2 are recorded in metrics.json.
+The model is saved as model.pkl; api.py only loads that file (no retraining at runtime).
 
-실행: /opt/ai-house/venv/bin/python train_model.py
+Run: /opt/ai-house/venv/bin/python train_model.py
 """
 import csv, json, os, pickle, sys
 from datetime import date, timedelta
@@ -27,7 +27,7 @@ DAYS = 365
 
 
 def fetch_year_temps():
-    """Open-Meteo 아카이브에서 지난 365일 시간별 기온을 한 번에 가져온다."""
+    """Fetch the past 365 days of hourly temperatures from the Open-Meteo archive in one call."""
     end = date.today() - timedelta(days=1)
     start = end - timedelta(days=DAYS - 1)
     url = ("https://archive-api.open-meteo.com/v1/archive?latitude=%s&longitude=%s"
@@ -44,7 +44,7 @@ def fetch_year_temps():
 
 
 def build_dataset(temps):
-    """구역×시간 행을 만든다. 반환: (X, y, csv_rows, dropped)"""
+    """Build zone x hour rows. Returns: (X, y, csv_rows, dropped)"""
     X, y, rows, dropped = [], [], [], 0
     for key in sorted(temps.keys()):
         d = date.fromisoformat(key[:10])
@@ -52,7 +52,7 @@ def build_dataset(temps):
         from datetime import datetime
         dt = datetime(d.year, d.month, d.day, h)
         t_out = temps[key]
-        for plan in ("tou",):  # 요금 피처는 TOU 기준 (피크 구조가 가장 뚜렷)
+        for plan in ("tou",):  # price features use the TOU plan (clearest peak structure)
             cents, period = A.price_at(plan, dt)
             for z in A.ZONES:
                 kw, heat, light = A.zone_hour_kw(z, t_out, h, A.occupancy_at("routine", dt))
@@ -66,7 +66,7 @@ def build_dataset(temps):
 def main():
     temps, start, end = fetch_year_temps()
     X, y, rows, dropped = build_dataset(temps)
-    # M1: 정제된 데이터셋을 CSV로 보존
+    # M1: persist the cleaned dataset as CSV
     with open(os.path.join(HERE, "dataset.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(A.FEATURES + ["zone", "kwh"])
