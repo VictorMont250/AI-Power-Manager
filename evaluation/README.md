@@ -4,16 +4,22 @@ This folder holds the testing and evaluation work for the AI Power Manager
 smart house project. The goal is to check the agent fairly: same conditions,
 same scenarios, and energy and comfort reported together.
 
-## Default settings used in these files
+## Scope status and evaluation assumptions
 
-These defaults come from the team scope plan (v1.1). **Assumption to confirm
-with the team before final runs**, because the project documents do not all
-agree on the comfort band:
+The Smart House Team Scope & Delivery Plan v1.1 is a proposed agreement, not
+evidence that its open decisions have been approved. These evaluation files
+are working templates; do not treat their current values as signed-off
+protocol settings.
 
-- Occupied comfort band: 20-22 C
-- Away band: 16-28 C
-- Fixed seed for evaluation runs: 42
-- Energy savings formula: 100 x (baseline energy - agent energy) / baseline energy
+- The scope gives 20-23 C as an initial comfort-band placeholder. The final
+  occupied band, sleeping treatment, unoccupied band, and whole-house-away
+  safety envelope still require approval.
+- The proposed 16-28 C range is an HVAC action/setpoint bound, not an away
+  comfort band.
+- Seed 42 is a reproducibility example, not the complete held-out comparison
+  protocol. The evaluation team must define the approved seed set.
+- Energy savings formula: 100 x (baseline energy - agent energy) / baseline
+  energy.
 
 ## What we compare
 

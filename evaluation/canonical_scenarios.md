@@ -1,12 +1,15 @@
 # Canonical evaluation scenarios
 
-These are the fixed scenarios for evaluation. Every policy (baseline,
-rule-based, trained agent) runs the **same** scenarios with the **same**
-weather, occupancy, starting conditions, and seed (42), so the numbers are
-comparable.
+This is a working scenario list, not an approved final protocol. Before
+reporting comparisons, the evaluation team must version the scenario
+definitions and match weather, occupancy schedules, starting conditions, and
+seeds across policies. Seed 42 is an example, not the complete held-out seed
+set.
 
-Default comfort bands (scope plan v1.1, to be confirmed by the team):
-occupied 20-22 C, away 16-28 C.
+The scope document proposes 20-23 C as an initial comfort-band placeholder;
+the occupied, sleeping, unoccupied, and whole-house-away limits remain open
+for team approval. The proposed 16-28 C HVAC setpoint range must not be used
+as an away comfort band.
 
 | ID | Scenario | Conditions | Main thing it checks |
 |---|---|---|---|
@@ -21,6 +24,25 @@ occupied 20-22 C, away 16-28 C.
 | P2 | Low price period | Electricity price low for part of the day | Pre-heating / pre-cooling when energy is cheap |
 | O1 | Person enters a room | Occupancy changes from empty to occupied | Agent reacts to occupancy change |
 | O2 | Person leaves a room | Occupancy changes from occupied to empty | Agent stops wasting energy in empty room |
+
+## Required occupancy coverage from scope v1.1
+
+Appendix D requires training and evaluation to cover the following
+reproducible profiles. Exact schedules, profile IDs, and whether future
+arrival/departure information is visible to the policy remain open decisions.
+The current list above does not yet fully specify these profiles.
+
+- Normal daily routine with different room-use times.
+- Sleeping: bedroom occupied overnight and living room vacant.
+- Room-to-room movement with a timestamped occupancy transition.
+- Workday absence and return.
+- Weekend/home day.
+- Extended whole-house absence, including a sustained month-long travel case.
+- Unexpected departure and arrival without long advance notice.
+
+Policy comparisons must use the same approved profile version and schedule.
+The replay trajectory must preserve room occupancy and household presence at
+each simulation step.
 
 ## Behaviour checks (pass/fail, every scenario)
 
