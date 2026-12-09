@@ -4,50 +4,63 @@ This folder holds the testing and evaluation work for the AI Power Manager
 smart house project. The goal is to check the agent fairly: same conditions,
 same scenarios, and energy and comfort reported together.
 
-Updated Dec 9, 2026 to match the RL agent integration contract draft v1
-(Victor, PR #8) and the data API on main (Seungjae, PR #6 and #7).
+Updated Dec 9, 2026 to follow the MVP requirements
+(`MVP_REQUIREMENTS.md` on main, Priscilla, PR #9), which build on the RL
+agent integration contract draft v1 (Victor, PR #8) and the data API
+(Seungjae, PR #6 and #7).
+
+## Evaluation responsibilities (MVP requirements, sections 2 and 6)
+
+- Run a **frozen policy** in one evaluation environment per run.
+- Use **matched conditions** for policy comparisons: same environment
+  version, weather, occupancy schedule, initial conditions, and seed.
+- Save **manifests, metrics, and trajectories** for every run - including
+  partial results when a run fails or is interrupted.
+- Keep **training reward separate** from reported evaluation metrics
+  (energy, cost, comfort, HVAC starts).
 
 ## Settings used in these files
 
-These values come from the code on main (`Backend/API/api.py`) and the
-integration contract draft v1 (`Backend/RL_Agent/`):
+Values from the code on main (`Backend/API/api.py`) and the contract
+draft. Per the MVP requirements (section 10), these are **proposed until
+the team approves them** - they must be agreed before baseline training
+and final evaluation:
 
 - Rooms: `living`, `bedroom`
+- State schema: `house-state-v1` (MVP requirements, section 3)
+- Decision schema: `policy-decision-v1` (MVP requirements, section 4)
 - Comfort band, occupied and awake: 20-23 C
 - Comfort band, occupied and sleeping: 17-20 C
 - Setpoint range: 16-28 C, in 1 C steps
 - Plans: `standard`, `tou`, `tod` (Nova Scotia Power rates, in the data API)
 - Environment version: `smart-house-env-v1.1`
 - Scoring version: `score-v1`
-- Observation schema: `obs-v1` (21 values, fixed order, in the contract)
 - Fixed seed for evaluation runs: 42
 - Time step: 1 hour
 - Energy savings formula: 100 x (baseline energy - policy energy) / baseline energy
 
 Note on the comfort band: the first version of these files used 20-22 C
-occupied, from the scope plan. The contract draft lists that difference as
-an open issue. These files now use the values in the code and the contract
-(20-23 C awake, 17-20 C sleeping). If the team decides a different band,
-change it here and in the manifest, then re-run - do not mix bands inside
+occupied, from the scope plan. These files use the values in the code
+(20-23 C awake, 17-20 C sleeping). Comfort limits are decision #5 in the
+MVP requirements (section 10) - if the team decides a different band,
+change it here and in the manifest, then re-run. Do not mix bands inside
 one comparison.
 
 ## What we compare
 
-From the contract draft (section 6), every evaluation compares, under
-identical conditions:
+Every evaluation compares, under identical conditions:
 
 1. Fixed baseline - same settings all the time
 2. Rule-based - the data API's built-in policy `rule-based-baseline-v1`
-3. Trained agent - PPO, from `Backend/RL_Agent/src/train/`
+3. Trained agent - PPO, from `Backend/RL_Agent/src/train/`, evaluated as a
+   frozen, versioned policy release (MVP requirements, section 5)
 
-Identical conditions means: same weather, same occupancy scenario, same
-plan, same starting conditions, same seed. Comparisons are made over a
-full week, plus one full-year run (contract section 6, and the API's
-`/api/v1/evaluation/year` report).
+Comparisons are made over a full week, plus one full-year run (the API's
+`/api/v1/evaluation/year` report has the same monthly shape).
 
 ## Metrics
 
-The contract draft (section 6) fixes these five:
+From the contract draft (section 6), reported for every run:
 
 | Metric | Unit | Better |
 |---|---|---|
@@ -76,27 +89,31 @@ No energy saving is claimed unless comfort is reported beside it.
   presentation.
 - Record every run in `evaluation_manifest.yaml` format (one entry per run).
 - Final numbers go in `scorecard.md`, and the presentation must be able to
-  reproduce them from the saved runs.
+  reproduce them from the saved runs. A saved trajectory must be enough
+  to replay its run (MVP acceptance criteria, section 9).
 
 ## Open issues evaluation is tracking
 
-From the contract draft (section 7). These are not decided by evaluation;
-they are recorded in the manifest for every run until the team decides:
+From the MVP requirements (sections 3 and 10). These are not decided by
+evaluation; they are recorded in the manifest for every run until the
+team decides:
 
-- The observation from the API includes the price, but the architecture
-  document says the agent must not see the price. The manifest records
-  `price_visible_to_agent` for each run.
+- **Price visibility:** the state sent to the policy includes the
+  electricity price only if cost-aware control is approved (MVP section
+  3). The architecture document says the agent must not see the price.
+  The manifest records `price_visible_to_agent` for each run.
+- **Comfort limits** (decision #5) and **evaluation horizon, scoring
+  version, held-out seeds** (decision #7) are open until the team agrees.
 - The reward weights (comfort 1.0, light 0.5, cost 0.3, cycling 0.1,
   invalid 1.0) are preliminary.
-- Action masking is not decided.
 
 ## Workflow
 
-1. Team confirms the comfort band and metric set (one decision, written here).
-2. Run data is provided in the format in `required_data.md` (the data API
-   formats, plus the same trajectory format for the trained agent).
+1. Team approves the open decisions in MVP section 10 (schemas, comfort
+   limits, evaluation horizon and seeds).
+2. Run data is provided in the format in `required_data.md`.
 3. Evaluation runs the canonical scenarios for fixed baseline, rule-based,
-   and trained agent.
+   and the frozen trained policy.
 4. Results are recorded in the manifest and filled into `scorecard.md`.
 5. Scorecard is frozen before the final slides are finished.
 
