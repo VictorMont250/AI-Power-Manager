@@ -4,45 +4,79 @@ This folder holds the testing and evaluation work for the AI Power Manager
 smart house project. The goal is to check the agent fairly: same conditions,
 same scenarios, and energy and comfort reported together.
 
-## Scope status and evaluation assumptions
+Updated Dec 9, 2026 to follow the MVP requirements
+(`MVP_REQUIREMENTS.md` on main, Priscilla, PR #9), which build on the RL
+agent integration contract draft v1 (Victor, PR #8) and the data API
+(Seungjae, PR #6 and #7).
 
-The Smart House Team Scope & Delivery Plan v1.1 is a proposed agreement, not
-evidence that its open decisions have been approved. These evaluation files
-are working templates; do not treat their current values as signed-off
-protocol settings.
+## Evaluation responsibilities (MVP requirements, sections 2 and 6)
 
-- The scope gives 20-23 C as an initial comfort-band placeholder. The final
-  occupied band, sleeping treatment, unoccupied band, and whole-house-away
-  safety envelope still require approval.
-- The proposed 16-28 C range is an HVAC action/setpoint bound, not an away
-  comfort band.
-- Seed 42 is a reproducibility example, not the complete held-out comparison
-  protocol. The evaluation team must define the approved seed set.
-- Energy savings formula: 100 x (baseline energy - agent energy) / baseline
-  energy.
+- Run a **frozen policy** in one evaluation environment per run.
+- Use **matched conditions** for policy comparisons: same environment
+  version, weather, occupancy schedule, initial conditions, and seed.
+- Save **manifests, metrics, and trajectories** for every run - including
+  partial results when a run fails or is interrupted.
+- Keep **training reward separate** from reported evaluation metrics
+  (energy, cost, comfort, HVAC starts).
+
+## Settings used in these files
+
+Values from the code on main (`Backend/API/api.py`) and the contract
+draft. Per the MVP requirements (section 10), these are **proposed until
+the team approves them** - they must be agreed before baseline training
+and final evaluation:
+
+- Rooms: `living`, `bedroom`
+- State schema: `house-state-v1` (MVP requirements, section 3)
+- Decision schema: `policy-decision-v1` (MVP requirements, section 4)
+- Comfort band, occupied and awake: 20-23 C
+- Comfort band, occupied and sleeping: 17-20 C
+- Setpoint range: 16-28 C, in 1 C steps
+- Plans: `standard`, `tou`, `tod` (Nova Scotia Power rates, in the data API)
+- Environment version: `smart-house-env-v1.1`
+- Scoring version: `score-v1`
+- Fixed seed for evaluation runs: 42
+- Time step: 1 hour
+- Energy savings formula: 100 x (baseline energy - policy energy) / baseline energy
+
+Note on the comfort band: the first version of these files used 20-22 C
+occupied, from the scope plan. These files use the values in the code
+(20-23 C awake, 17-20 C sleeping). Comfort limits are decision #5 in the
+MVP requirements (section 10) - if the team decides a different band,
+change it here and in the manifest, then re-run. Do not mix bands inside
+one comparison.
 
 ## What we compare
 
-Every evaluation run compares, under identical conditions:
+Every evaluation compares, under identical conditions:
 
-1. Baseline (no agent)
-2. Rule-based controller
-3. Trained agent
+1. Fixed baseline - same settings all the time
+2. Rule-based - the data API's built-in policy `rule-based-baseline-v1`
+3. Trained agent - PPO, from `Backend/RL_Agent/src/train/`, evaluated as a
+   frozen, versioned policy release (MVP requirements, section 5)
 
-Identical conditions means: same weather, same occupancy schedule, same
-starting temperatures, same comfort targets, same seed.
+Comparisons are made over a full week, plus one full-year run (the API's
+`/api/v1/evaluation/year` report has the same monthly shape).
 
 ## Metrics
+
+From the contract draft (section 6), reported for every run:
 
 | Metric | Unit | Better |
 |---|---|---|
 | Total energy | kWh | Lower |
-| Energy savings vs baseline | % | Higher |
-| Peak demand | kW | Lower |
-| Occupied comfort | % of occupied time inside the comfort band | Higher |
-| Temperature deviation | degree-hours outside the comfort band | Lower |
-| HVAC switching | starts per day | Lower (avoid short cycling) |
-| Cumulative reward | total | Higher |
+| Total cost | CAD | Lower |
+| Average comfort violation | minutes per day outside the comfort band | Lower |
+| Peak power | kW | Lower |
+| Total reward | total | Higher |
+
+Reported beside them, from the same runs:
+
+| Metric | Unit | Better |
+|---|---|---|
+| Mean comfort score | 0-100 | Higher |
+| HVAC starts | starts in the run | Lower (avoid short cycling) |
+| Energy savings vs fixed baseline | % | Higher |
 
 No energy saving is claimed unless comfort is reported beside it.
 
@@ -55,14 +89,31 @@ No energy saving is claimed unless comfort is reported beside it.
   presentation.
 - Record every run in `evaluation_manifest.yaml` format (one entry per run).
 - Final numbers go in `scorecard.md`, and the presentation must be able to
-  reproduce them from the saved runs.
+  reproduce them from the saved runs. A saved trajectory must be enough
+  to replay its run (MVP acceptance criteria, section 9).
+
+## Open issues evaluation is tracking
+
+From the MVP requirements (sections 3 and 10). These are not decided by
+evaluation; they are recorded in the manifest for every run until the
+team decides:
+
+- **Price visibility:** the state sent to the policy includes the
+  electricity price only if cost-aware control is approved (MVP section
+  3). The architecture document says the agent must not see the price.
+  The manifest records `price_visible_to_agent` for each run.
+- **Comfort limits** (decision #5) and **evaluation horizon, scoring
+  version, held-out seeds** (decision #7) are open until the team agrees.
+- The reward weights (comfort 1.0, light 0.5, cost 0.3, cycling 0.1,
+  invalid 1.0) are preliminary.
 
 ## Workflow
 
-1. Team confirms the comfort band and metric set (one decision, written here).
+1. Team approves the open decisions in MVP section 10 (schemas, comfort
+   limits, evaluation horizon and seeds).
 2. Run data is provided in the format in `required_data.md`.
-3. Evaluation runs the canonical scenarios for baseline, rule-based, and
-   trained agent.
+3. Evaluation runs the canonical scenarios for fixed baseline, rule-based,
+   and the frozen trained policy.
 4. Results are recorded in the manifest and filled into `scorecard.md`.
 5. Scorecard is frozen before the final slides are finished.
 
