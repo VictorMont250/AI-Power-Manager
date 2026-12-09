@@ -32,19 +32,23 @@ state transitions and outcomes.
 ```text
 House state
     -> versioned observation builder
-    -> frozen or training policy
+    -> frozen or training policy (invoked by the simulation/training loop)
     -> action decoder
     -> command validation
     -> authoritative simulator step
     -> next house state, reward, and recorded events
 ```
 
+For evaluation and live demo, the backend/session runner owns this loop. The
+frontend starts or controls a session and receives its updates; it does not
+send a new inference request for every simulation step.
+
 | Team/component | MVP responsibility |
 |---|---|
 | Training | Implement the PPO policy and training setup; produce versioned releases; archive successful and unsuccessful training attempts. |
 | Evaluation | Run a frozen policy in one evaluation environment per run; use matched conditions for policy comparisons; save manifests, metrics, and trajectories, including partial results on failure. |
-| Backend | Validate and version shared contracts; ingest/index run manifests; provide run and artifact retrieval; invoke the policy adapter and simulator for the demo. |
-| Frontend | Provide a small live-demo view and run browser that display inputs, policy output, resulting state, run status, and saved results. |
+| Backend | Validate and version shared contracts; ingest/index run manifests; provide run and artifact retrieval; own demo/evaluation sessions and invoke the policy adapter and simulator internally. |
+| Frontend | Start, pause, resume, or stop a demo session; receive/present session updates and browse run data. Do not call the policy once per simulator step. |
 | Simulator/environment | Own occupancy schedules, state transitions, thermostat behavior, safety constraints, energy use, reward-relevant outcomes, and recorded next state. It must not be reimplemented by the frontend. |
 
 ## 3. Shared state and observation contract
@@ -193,11 +197,72 @@ backend applies validated commands through the simulator and can return a
 `house-state-v1` state. The policy response itself does not claim that a
 command was applied.
 
+### Proposed batched inference contract
+
+The inference adapter accepts a batch of independent current states and
+returns one separately correlated decision per state. It must not combine
+commands from different states into one command list.
+
+```typescript
+type InferenceBatchRequestV1 = {
+  schemaVersion: "inference-batch-v1";
+  policyVersion: string;
+  deterministic: boolean;
+  requests: Array<{
+    requestId: string;
+    observation: HouseStateV1;
+  }>;
+};
+
+type InferenceBatchResponseV1 = {
+  schemaVersion: "inference-batch-v1";
+  policyVersion: string;
+  results: Array<
+    | {
+        requestId: string;
+        status: "ok";
+        decision: PolicyDecisionV1;
+      }
+    | {
+        requestId: string;
+        status: "error";
+        error: {
+          code: string;
+          message: string;
+        };
+      }
+  >;
+};
+```
+
+`HouseStateV1` and `PolicyDecisionV1` refer to the shapes in Sections 3 and 4.
+Each `requestId` must be unique within the batch; consumers correlate by ID,
+not by array position. An invalid item should return an error for that item
+without discarding successful decisions for other items. A batch-level failure
+(for example, unsupported policy version) must fail explicitly.
+
+Each successful result contains its own complete requested state and its own
+commands, applied only to the simulator instance that supplied that
+observation. The backend may batch states from parallel training
+environments or concurrent evaluation/demo sessions into one policy call. A
+single live house normally contributes one state per simulation step. Do not
+batch future steps from the same house as if they were independent: each next
+state depends on applying the previous decision and advancing that simulator.
+
+The batch inference response can remain compact and return decisions keyed by
+`requestId`. The backend must retain the exact observation sent for each ID and
+join it to that ID's inference result and simulator transition. The operator
+view and retrievable decision record must show each state beside its own
+response; an aggregate batch result without per-state correspondence is not
+sufficient.
+
 Requirements:
 
 - The backend/environment validates room IDs, command types, HVAC modes, and
   target bounds. Invalid commands are rejected and recorded, never silently
   coerced.
+- Batched inference returns one independently correlated result per input
+  state; commands are never mixed across simulator instances.
 - The simulator applies validated commands and determines actual HVAC
   operation, energy use, temperature changes, and reward.
 - Every decision record links the input observation, raw policy action,
@@ -265,12 +330,33 @@ The backend must provide a stable, versioned way to:
 - Retrieve run details and metrics.
 - Retrieve policy release metadata and permitted artifacts.
 - Retrieve trajectory data, supporting chunks for long runs.
-- Request a live demo decision and return the input state, policy output,
-  validation result, and resulting simulator state.
+- Create and control a live demo session using a selected policy, approved
+  scenario, and seed.
+- Batch independent current-state observations from parallel environments or
+  concurrent sessions for one internal policy inference call.
+- Deliver session updates containing the exact input state used, its matching
+  policy output, command validation/application outcome, and resulting
+  simulator state.
+- Make the per-state decision trace retrievable and displayable, including
+  failed inference or command validation; do not show only batch aggregates.
 
-Exact routes and storage technology are implementation choices. Training and
-evaluation artifacts must have durable references and checksums; the browser
-must not need direct access to model or storage credentials.
+The backend/session runner loads the frozen policy once per session or worker
+and invokes it internally when the simulation needs a decision. When multiple
+independent environments or sessions need decisions, the runner may batch
+their current observations into one policy call and route each result back by
+`requestId`. A policy service may be separated from the backend later, but
+any service-to-service inference calls remain backend-owned; they are not
+frontend requests.
+
+The frontend sends session-level commands (for example, create, pause, resume,
+or stop), not one HTTP request per simulation step. Use a persistent update
+channel such as server-sent events or WebSocket, or another agreed mechanism,
+to deliver updates. The interface may render less frequently than the
+simulator steps while the backend records every step needed for evaluation or
+replay. Exact routes, update transport, and storage technology are
+implementation choices. Training and evaluation artifacts must have durable
+references and checksums; the browser must not need direct access to model or
+storage credentials.
 
 ## 8. Live demo behavior
 
@@ -279,7 +365,22 @@ values. State generation should sample approved occupancy profiles and
 plausible temperatures/device states within simulator constraints. A seed and
 scenario/profile version must be shown so a demo can be repeated.
 
-For each decision, show at minimum:
+The frontend starts a session once. The backend then advances the simulation,
+obtains a policy decision internally at the agreed simulation cadence,
+optionally batches that state with independent states from other active
+sessions, applies each result to its own simulator, records the transitions,
+and publishes updates to the frontend. The UI must not trigger a separate
+request for every policy decision. A manual single-step control may request
+one simulator step for debugging.
+
+For every update, keep the exact `house-state-v1` observation paired with its
+`requestId`, policy response, validation outcome, and simulator result. Show
+the state the policy actually received beside its requested state/commands.
+Distinguish requested commands from commands accepted/applied by the simulator,
+and show the resulting next state. For a batch, preserve and display each
+state/result pair independently.
+
+Show at minimum:
 
 - Policy version, scenario, seed, and current house state.
 - Room occupancy, temperature, light state, and HVAC state.
@@ -295,8 +396,8 @@ produce the same action when deterministic inference is selected.
 
 The MVP is accepted when:
 
-1. A versioned observation passes through the released policy and produces a
-   schema-valid typed command response.
+1. A batch of versioned observations passes through the released policy and
+   produces one schema-valid, correctly correlated command response per state.
 2. Invalid or out-of-range commands are rejected and recorded.
 3. The shared simulator applies valid commands and returns the next state;
    the policy cannot directly mutate physical state or evaluation outputs.
@@ -307,7 +408,11 @@ The MVP is accepted when:
 6. Backend run/artifact retrieval works for both training and evaluation
    records.
 7. The live demo displays a seeded valid state, policy reaction, and resulting
-   state, and can reproduce the decision.
+   state, and can reproduce the decision. The backend advances multiple
+   simulation steps within a session without requiring a frontend inference
+   request for every step; batching independent sessions does not mix their
+   commands or results. The exact state used and its corresponding inference
+   and simulator response are visible and retrievable per decision.
 8. Training reward, evaluation metrics, and simulator state are not conflated.
 
 Numeric success thresholds for comfort, savings, and safety behavior must be
