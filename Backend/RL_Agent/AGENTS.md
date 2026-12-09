@@ -62,11 +62,58 @@ necessary.
 
 ## 4. Architecture and Project Structure
 
+Read the repository-root `MVP_REQUIREMENTS.md` first. It is the authoritative
+source for MVP scope, shared contracts, component ownership, and acceptance
+criteria. Treat its **OPEN** items as undecided; do not resolve them by relying
+on this document, older drafts, or current implementation behavior.
+
 Read `architecture.md` before implementing or modifying project modules.
 
 Follow the existing folder hierarchy and the responsibilities defined for each module.
 
 Do not introduce alternative architectures or move existing modules without discussing the reason first.
+
+### Simulator and observation boundary
+
+- Use the authoritative simulator defined by `MVP_REQUIREMENTS.md` for both
+  training and evaluation. Do not reimplement its state-transition dynamics
+  inside the RL Agent.
+- Implement a Gymnasium adapter that translates simulator states and actions
+  to the interfaces required by the RL algorithm.
+- Use `house-state-v1` as the authoritative application-state input. Map it to
+  the numerical observation consumed by PPO; version this internal schema
+  separately, for example as `rl-observation-v1`.
+- The observation mapper may include only fields explicitly available or
+  permitted by `MVP_REQUIREMENTS.md`.
+
+### Occupancy profiles and randomness
+
+- Use only the fixed occupancy profiles approved in `MVP_REQUIREMENTS.md`.
+  Do not import profiles from another prototype or invent occupancy behavior.
+- If the MVP permits selecting among profiles or variation within them, use
+  only that permitted variation and seed its randomness so episodes are
+  reproducible.
+- If the required profiles or permitted variation remain **OPEN**, do not
+  assume a profile definition; record the dependency and wait for approval
+  before using it for training.
+
+### Action and command boundary
+
+- Treat the command semantics in section 4 of `MVP_REQUIREMENTS.md` as the
+  source of truth. RL Agent code and documentation must not define a competing
+  public command format or reinterpret simulator behavior.
+- Once the PPO action-space decisions are confirmed, implement a deterministic
+  action encoder/decoder between that versioned internal action and the MVP
+  `policy-decision-v1` shape. Decoding must produce the complete
+  `requestedState` and only the commands that change the current state; an
+  empty `commands` list means no changes.
+- Preserve the raw PPO action with its decision for traceability. Validate
+  conversions explicitly; do not silently clamp, coerce, or substitute
+  invalid actions or commands.
+- Do not finalize, train against, or release a PPO action space until the
+  relevant decisions in `MVP_REQUIREMENTS.md` are confirmed, including action
+  encoding, setpoint range and increment, command-update semantics, and
+  duplicate/conflicting-command handling.
 
 Maintain clear separation between:
 
@@ -99,8 +146,11 @@ Maintain clear separation between:
 - Start with PPO using Stable-Baselines3.
 - Consider MaskablePPO only when action masking is necessary.
 - Keep observations, actions, and reward definitions consistent with their versioned schemas.
+- Use the MVP command semantics as the public command source of truth; do not
+  finalize the internal PPO action schema while its required decisions remain
+  open.
 - Do not expose evaluation-only information to the policy.
-- Keep safety enforcement inside the environment so training and deployment use consistent constraints.
+- Use the authoritative simulator's safety enforcement so training and evaluation share the same constraints; do not duplicate or redefine those constraints in the Gymnasium adapter.
 - Use deterministic inference for evaluation.
 - Preserve normalization statistics with the corresponding model checkpoints.
 
@@ -131,6 +181,14 @@ Do not overwrite previous experiment results or checkpoints.
 The environment must represent the two rooms, lighting, HVAC behavior, temperature dynamics, occupancy, daylight, and electricity tariffs.
 
 Comfort must have priority over electricity cost.
+
+Implement the reward function only from team-approved criteria and weights.
+Use descriptive variable names in code for each component and its weight, such
+as `discomfort_penalty`, `energy_cost`, `lighting_penalty`,
+`equipment_switching_penalty`, `discomfort_weight`, and `energy_cost_weight`.
+Do not use abbreviated formula symbols such as `C_t`, `E_t`, or `w_c` as code
+variable names. Keep each component separately inspectable in training
+diagnostics, and record the reward version with each run.
 
 Before changing thermal behavior, safety rules, or reward calculations:
 
@@ -163,11 +221,13 @@ Do not commit, push, or merge changes without explicit authorization.
 
 Before implementing a task:
 
-1. Inspect the existing project structure.
-2. Read `architecture.md` and this document.
-3. Identify the modules affected.
-4. Explain the proposed implementation briefly.
-5. Identify potential compatibility issues.
+1. Read the repository-root `MVP_REQUIREMENTS.md` and identify applicable
+   requirements and unresolved decisions.
+2. Inspect the existing project structure.
+3. Read `architecture.md` and this document.
+4. Identify the modules affected.
+5. Explain the proposed implementation briefly.
+6. Identify potential compatibility issues.
 
 After implementation:
 

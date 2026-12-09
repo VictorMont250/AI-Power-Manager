@@ -1,6 +1,6 @@
 # Smart House RL Agent MVP Requirements
 
-**Status:** Proposed working requirements for team review  
+**Status:** Authoritative MVP requirements; items marked **OPEN** still require team approval
 **Purpose:** Define a small, end-to-end version of the smart-house RL system
 that connects training, evaluation, backend data access, and a live demo.
 
@@ -277,6 +277,38 @@ The training team must preserve a record for every attempt, including failed,
 interrupted, cancelled, and underperforming attempts. A retry creates a new run
 record rather than overwriting an earlier run.
 
+### Proposed training reward structure
+
+The following is a proposed structure for translating approved training
+criteria into a scalar reward. It does not define or approve the component
+calculations, weights, or normalization:
+
+```text
+reward_t = -(
+    discomfort_weight * discomfort_penalty_t
+    + energy_cost_weight * energy_cost_t
+    + lighting_weight * lighting_penalty_t
+    + equipment_switching_weight * equipment_switching_penalty_t
+)
+```
+
+- `discomfort_penalty_t`: discomfort at time step `t`, calculated using
+  approved comfort criteria.
+- `energy_cost_t`: energy cost at time step `t`, using approved energy and
+  electricity-price units.
+- `lighting_penalty_t`: lighting-related penalty at time step `t`, as defined
+  by the approved training criteria.
+- `equipment_switching_penalty_t`: equipment switching penalty at time step
+  `t`, as defined by the approved training criteria.
+- The corresponding weights control each component's contribution to the
+  reward and must be approved before baseline training.
+
+When implementing the function, use descriptive variable names corresponding
+to these full component names; do not use abbreviated formula symbols as code
+variable names. Keep the component values separately inspectable in training
+diagnostics. The component definitions, weights, normalization, and reward
+version remain **OPEN** until approved in section 10.
+
 ### Minimum training run record
 
 - Unique run ID, type, status, timestamps, code revision, and stop/failure
@@ -427,7 +459,8 @@ those thresholds.
 4. Occupancy profiles, observation visibility of planned arrivals/departures,
    and scenario/version ownership.
 5. Occupied, sleeping, unoccupied, and whole-house-away comfort/safety limits.
-6. Reward formula, coefficients, normalization, and version.
+6. Component definitions, weights, normalization, and reward version for the
+   proposed training reward structure in section 5.
 7. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
 
 ## 11. Suggested delivery sequence
