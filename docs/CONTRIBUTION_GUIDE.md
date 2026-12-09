@@ -141,7 +141,12 @@ Sync your local repository:
 
 ```bash
 git checkout main
+#no fork
+git pull origin main
+#fork
 git pull upstream main
+
+
 ```
 
 Update your branch:

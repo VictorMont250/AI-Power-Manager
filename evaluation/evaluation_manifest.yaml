@@ -1,0 +1,34 @@
+# Evaluation manifest - one entry per run.
+# Copy the block below for every run (training checks and final evaluation).
+# Keep entries in order. Do not delete failed runs; mark them instead.
+
+runs:
+  - run_id: "eval-0001"            # unique ID, e.g. eval-0001, eval-0002
+    date: "2026-12-00"             # YYYY-MM-DD
+    status: "planned"              # planned | running | complete | failed
+    scenario_id: "W1"              # ID from canonical_scenarios.md
+    policy_type: "baseline"        # baseline | rule_based | trained_agent
+    agent_version: ""              # checkpoint/version name, if trained agent
+    code_commit: ""                # git commit hash the run was made with
+    seed: 42
+    weather_profile: ""            # e.g. winter-week, summer-week
+    occupancy_profile: ""          # e.g. weekday-occupied, night-sleep, away
+    comfort_band_c:
+      occupied_low: 20
+      occupied_high: 22
+      away_low: 16
+      away_high: 28
+    duration_days: 30
+    time_step_minutes: 60
+    result_files:
+      timeseries: ""               # path to the run time-series file
+      summary: ""                  # path to the run summary file
+    metrics:
+      total_energy_kwh: null
+      energy_savings_percent: null   # vs baseline, same scenario
+      peak_demand_kw: null
+      occupied_comfort_percent: null
+      temperature_deviation_degree_hours: null
+      hvac_starts_per_day: null
+      cumulative_reward: null
+    notes: ""
