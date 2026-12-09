@@ -1,25 +1,29 @@
 # Evaluation manifest - one entry per run.
 # Copy the block below for every run (training checks and final evaluation).
 # Keep entries in order. Do not delete failed runs; mark them instead.
-# Field values match the data API and the integration contract draft v1.
+# Fields follow the MVP requirements (sections 5 and 6) and the data API.
 
 runs:
   - run_id: "eval-0001"            # unique ID, e.g. eval-0001, eval-0002
     date: "2026-12-00"             # YYYY-MM-DD
-    status: "planned"              # planned | running | complete | failed
+    status: "planned"              # planned | running | complete | failed | interrupted
     scenario_id: "WK-WIN"          # ID from canonical_scenarios.md
-    api_scenario: "routine"        # routine | home | travel
+    occupancy_profile: "routine"   # routine | home | travel
+    occupancy_profile_version: ""  # version of the occupancy profile used
     plan: "tou"                    # standard | tou | tod
     policy_type: "rule_based"      # fixed | rule_based | trained_agent
     policy_name: "rule-based-baseline-v1"  # policy name reported by the API / agent
-    agent_version: ""              # checkpoint/version name, if trained agent
+    policy_version: ""             # immutable release version, e.g. ppo-demo-001
+    policy_checksum: ""            # checksum of the policy release artifact
     code_commit: ""                # git commit hash the run was made with
     seed: 42
     environment_version: "smart-house-env-v1.1"
     scoring_version: "score-v1"
-    observation_schema: "obs-v1"
-    price_visible_to_agent: true   # open issue: architecture says the agent must not
-                                   # see the price; the API observation includes it.
+    state_schema: "house-state-v1"       # MVP requirements, section 3
+    decision_schema: "policy-decision-v1"  # MVP requirements, section 4
+    price_visible_to_agent: true   # open issue: the state includes the price only if
+                                   # cost-aware control is approved (MVP section 3);
+                                   # the architecture says the agent must not see it.
                                    # Record what the run actually used.
     comfort_band_c:
       awake_low: 20
@@ -29,6 +33,8 @@ runs:
     period:
       start: "2026-01-05"          # first day of the run (canonical week or year)
       end: "2026-01-11"            # last day of the run
+    start_time: ""                 # run start (wall clock)
+    end_time: ""                   # run end (wall clock)
     time_step_minutes: 60
     result_files:
       trajectory: ""               # path to the run trajectory file
