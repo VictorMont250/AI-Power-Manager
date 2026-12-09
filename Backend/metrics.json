@@ -1,0 +1,26 @@
+{
+  "algorithm": "RandomForestRegressor (scikit-learn 1.9.1)",
+  "trained_at": "2026-12-07T10:54",
+  "data_source": "Open-Meteo Archive hourly temperatures, Halifax NS",
+  "data_range": "2025-12-07..2026-12-06",
+  "dataset_rows": 17520,
+  "train_rows": 14016,
+  "test_rows": 3504,
+  "features": [
+    "outdoor_c",
+    "hour",
+    "month",
+    "weekday",
+    "price_cents",
+    "is_peak",
+    "zone_loss_kw_per_c",
+    "setpoint_c",
+    "light_kw"
+  ],
+  "target": "zone hourly energy use (kWh)",
+  "test_metrics": {
+    "mae_kwh": 0.0006,
+    "rmse_kwh": 0.0041,
+    "r2": 0.9998
+  }
+}

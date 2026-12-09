@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI House — Energy Dashboard · Halifax, NS</title>
+<style>
+  :root{
+    --bg:#f4f6f8; --card:#ffffff; --ink:#1c2733; --muted:#66788a; --line:#dde4ea;
+    --peak:#d84a4a; --onpeak:#dd8a3d; --mid:#d9b83c; --off:#3f9e6e; --flat:#7d8aa0;
+    --accent:#1668b4;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:#12314e;color:#fff;padding:18px 20px 14px}
+  header h1{margin:0;font-size:22px;font-weight:650}
+  header p{margin:4px 0 0;font-size:13px;color:#b9cbdd}
+  main{max-width:1020px;margin:0 auto;padding:16px}
+  .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:14px}
+  .controls label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px}
+  .controls input,.controls select{font-size:15px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+  .controls button{font-size:15px;padding:9px 18px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card .k{font-size:12px;color:var(--muted)}
+  .card .v{font-size:26px;font-weight:650;margin-top:2px}
+  .card .s{font-size:12px;color:var(--muted);margin-top:2px}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+  section h2{margin:0 0 10px;font-size:16px;font-weight:650}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin-top:8px}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  .bar{height:9px;background:#edf1f5;border-radius:5px;overflow:hidden;min-width:90px}
+  .bar i{display:block;height:100%;background:var(--accent)}
+  .badge{display:inline-block;padding:2px 9px;border-radius:20px;font-size:12px;font-weight:600;color:#fff}
+  .b-setback{background:var(--peak)} .b-preheat{background:var(--onpeak)}
+  .b-maintain{background:var(--off)} .b-steady{background:var(--accent)}
+  .rec{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+  .rec:last-child{border-bottom:0}
+  .rec .z{font-weight:650;min-width:96px}
+  .rec .r{color:var(--muted);font-size:13px}
+  .err{background:#fdecec;border:1px solid #f3c2c2;color:#8c2b2b;border-radius:10px;padding:12px;font-size:14px;display:none;margin-bottom:14px}
+  footer{color:var(--muted);font-size:12px;text-align:center;padding:6px 0 22px}
+  svg text{font-family:inherit}
+</style>
+</head>
+<body>
+<header>
+  <h1>AI House — Energy Dashboard</h1>
+  <p>Halifax, Nova Scotia · Weather: Open-Meteo · Rates: Nova Scotia Power (2026-05-01) · One unified API: weather + tariff + zone model + control</p>
+</header>
+<main>
+  <div class="controls">
+    <div><label for="date">Date</label><input type="date" id="date"></div>
+    <div><label for="plan">Rate plan</label>
+      <select id="plan">
+        <option value="tou">Time-of-Use Pilot</option>
+        <option value="tod">Time-of-Day (ETS)</option>
+        <option value="standard">Standard Residential</option>
+      </select></div>
+    <button id="go" type="button">Load</button>
+    <div style="margin-left:auto;font-size:13px;color:var(--muted)" id="clock"></div>
+  </div>
+
+  <div class="err" id="err"></div>
+
+  <div class="cards">
+    <div class="card"><div class="k">Total energy (day)</div><div class="v" id="cKwh">–</div><div class="s">both rooms (living + bedroom)</div></div>
+    <div class="card"><div class="k">Total cost (day)</div><div class="v" id="cCost">–</div><div class="s" id="cPlan">–</div></div>
+    <div class="card"><div class="k">Avg outdoor temp</div><div class="v" id="cTemp">–</div><div class="s">Open-Meteo, Halifax</div></div>
+    <div class="card"><div class="k">Price right now</div><div class="v" id="cPrice">–</div><div class="s" id="cPeriod">–</div></div>
+  </div>
+
+  <div class="cards">
+    <div class="card"><div class="k">ML predicted energy (day)</div><div class="v" id="mPred">–</div><div class="s">RandomForest · saved model, loaded — no retraining</div></div>
+    <div class="card"><div class="k">ML predicted cost (day)</div><div class="v" id="mCost">–</div><div class="s">prediction × tariff</div></div>
+    <div class="card"><div class="k">Model test R²</div><div class="v" id="mR2">–</div><div class="s" id="mMae">test set metrics</div></div>
+    <div class="card"><div class="k">Training data</div><div class="v" id="mRows">–</div><div class="s" id="mAlgo">–</div></div>
+  </div>
+
+  <section>
+    <h2>Hourly energy use &amp; outdoor temperature</h2>
+    <div id="chart"></div>
+    <div class="legend">
+      <span><i style="background:var(--peak)"></i>Peak</span>
+      <span><i style="background:var(--onpeak)"></i>On-peak</span>
+      <span><i style="background:var(--mid)"></i>Mid-peak</span>
+      <span><i style="background:var(--off)"></i>Off-peak</span>
+      <span><i style="background:var(--flat)"></i>Flat</span>
+      <span><i style="background:none;border-top:3px solid #1668b4;border-radius:0;width:14px"></i>Outdoor temp (°C)</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Energy by zone</h2>
+    <table>
+      <thead><tr><th>Zone</th><th>Heating</th><th>Lighting</th><th>Base</th><th>Total</th><th style="width:28%">Share</th></tr></thead>
+      <tbody id="zones"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Control recommendations — right now</h2>
+    <div id="recs">Loading…</div>
+  </section>
+
+  <footer>AI House API · GET /api/v1/timeline · /api/v1/control · /api/v1/price · /api/v1/weather/* — data model: heat-pump COP curve + lighting + base load per zone</footer>
+</main>
+<script>
+var PCOLORS = {"peak":"#d84a4a","on-peak":"#dd8a3d","mid-peak":"#d9b83c","off-peak":"#3f9e6e","flat":"#7d8aa0","flat-nonwinter":"#7d8aa0"};
+var ZNAMES = {"bedroom":"Bedroom","living":"Living Room"};
+function $(id){return document.getElementById(id)}
+function fmt(n,d){return n==null?"–":Number(n).toFixed(d)}
+function showErr(m){var e=$("err"); e.textContent=m; e.style.display="block"}
+function hideErr(){$("err").style.display="none"}
+
+function drawChart(hours){
+  var W=960,H=300,PL=44,PR=44,PT=14,PB=28, iw=W-PL-PR, ih=H-PT-PB;
+  var maxK=0, tMin=99, tMax=-99;
+  hours.forEach(function(r){ if(r.total_kwh>maxK)maxK=r.total_kwh; if(r.outdoor_c!=null){tMin=Math.min(tMin,r.outdoor_c);tMax=Math.max(tMax,r.outdoor_c);} });
+  maxK=Math.max(maxK*1.15,0.5); tMin=Math.floor(tMin-1); tMax=Math.ceil(tMax+1); if(tMax<=tMin)tMax=tMin+1;
+  var bw=iw/24, s="";
+  s+='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto" role="img">';
+  for(var g=0;g<=4;g++){var y=PT+ih-ih*g/4; s+='<line x1="'+PL+'" y1="'+y+'" x2="'+(W-PR)+'" y2="'+y+'" stroke="#e3e9ef"/><text x="'+(PL-6)+'" y="'+(y+4)+'" font-size="11" fill="#66788a" text-anchor="end">'+(maxK*g/4).toFixed(1)+'</text>';}
+  s+='<text x="12" y="'+(PT+ih/2)+'" font-size="11" fill="#66788a" transform="rotate(-90 12 '+(PT+ih/2)+')" text-anchor="middle">kWh</text>';
+  s+='<text x="'+(W-10)+'" y="'+(PT+ih/2)+'" font-size="11" fill="#1668b4" transform="rotate(90 '+(W-10)+' '+(PT+ih/2)+')" text-anchor="middle">°C</text>';
+  var pts=[];
+  hours.forEach(function(r,i){
+    var x=PL+i*bw, bh=ih*(r.total_kwh/maxK), y=PT+ih-bh;
+    var c=PCOLORS[r.period]||"#7d8aa0";
+    s+='<rect x="'+(x+2)+'" y="'+y+'" width="'+(bw-4)+'" height="'+bh+'" rx="2" fill="'+c+'"><title>'+r.time.slice(11,16)+' · '+r.total_kwh+' kWh · '+r.price_cents_kwh+'¢/kWh ('+r.period+')'+(r.outdoor_c!=null?' · '+r.outdoor_c+'°C':'')+'</title></rect>';
+    if(i%3===0) s+='<text x="'+(x+bw/2)+'" y="'+(H-8)+'" font-size="11" fill="#66788a" text-anchor="middle">'+r.time.slice(11,13)+'</text>';
+    if(r.outdoor_c!=null){var ty=PT+ih-ih*(r.outdoor_c-tMin)/(tMax-tMin); pts.push((x+bw/2)+","+ty);}
+  });
+  if(pts.length) s+='<polyline points="'+pts.join(" ")+'" fill="none" stroke="#1668b4" stroke-width="2.5"/>';
+  s+="</svg>";
+  $("chart").innerHTML=s;
+}
+
+function render(tl, ctl){
+  $("cKwh").textContent=fmt(tl.summary.total_kwh,2)+" kWh";
+  $("cCost").textContent="$"+fmt(tl.summary.total_cost_cad,2);
+  $("cPlan").textContent="plan: "+tl.plan.toUpperCase()+" · "+tl.date;
+  $("cTemp").textContent=tl.summary.avg_outdoor_c==null?"–":fmt(tl.summary.avg_outdoor_c,1)+" °C";
+  if(ctl){
+    $("cPrice").textContent=fmt(ctl.price_cents_kwh,1)+" ¢";
+    $("cPeriod").textContent=ctl.period+" · outdoor "+(ctl.outdoor_c==null?"–":ctl.outdoor_c+" °C")+" · "+ctl.now.replace("T"," ");
+  }
+  drawChart(tl.hours);
+  var agg={};
+  tl.hours.forEach(function(r){ for(var z in r.zones){ if(!agg[z])agg[z]={h:0,l:0,t:0}; agg[z].h+=r.zones[z].heat_kwh; agg[z].l+=r.zones[z].light_kwh; agg[z].t+=r.zones[z].kwh; }});
+  var tot=tl.summary.total_kwh||1, rows="";
+  ["living","bedroom"].forEach(function(z){ var a=agg[z]||{h:0,l:0,t:0}; var base=Math.max(0,a.t-a.h-a.l);
+    rows+="<tr><td>"+(ZNAMES[z]||z)+"</td><td>"+fmt(a.h,2)+"</td><td>"+fmt(a.l,2)+"</td><td>"+fmt(base,2)+"</td><td><b>"+fmt(a.t,2)+" kWh</b></td><td><div class='bar'><i style='width:"+Math.round(a.t/tot*100)+"%'></i></div></td></tr>"; });
+  $("zones").innerHTML=rows;
+  if(ctl){
+    var html="";
+    ctl.recommendations.forEach(function(r){
+      html+='<div class="rec"><div class="z">'+r.name+'</div><div><span class="badge b-'+r.action+'">'+r.action+'</span> <b>'+fmt(r.setpoint_c,1)+' °C</b> <span style="color:var(--muted)">('+(r.adjust_c>0?"+":"")+fmt(r.adjust_c,1)+')</span><div class="r">'+r.reason+'</div></div></div>';
+    });
+    if(ctl.est_saving_cad_per_hour!=null) html+='<div style="font-size:13px;color:var(--muted);margin-top:8px">Estimated saving from setback during peak: $'+fmt(ctl.est_saving_cad_per_hour,3)+' per hour</div>';
+    $("recs").innerHTML=html;
+  }
+}
+
+function renderML(pred, model){
+  if(pred && pred.model_loaded && pred.summary.predicted_total_kwh!=null){
+    $("mPred").textContent=fmt(pred.summary.predicted_total_kwh,2)+" kWh";
+    $("mCost").textContent="$"+fmt(pred.summary.predicted_cost_cad,2);
+  }
+  if(model && model.loaded){
+    $("mR2").textContent=fmt(model.test_metrics.r2,4);
+    $("mMae").textContent="MAE "+fmt(model.test_metrics.mae_kwh,4)+" kWh · RMSE "+fmt(model.test_metrics.rmse_kwh,4)+" · test "+model.test_rows+" rows";
+    $("mRows").textContent=(model.dataset_rows||0).toLocaleString("en-CA")+" rows";
+    $("mAlgo").textContent=model.algorithm+" · trained "+model.trained_at;
+  }
+}
+
+function load(){
+  hideErr();
+  var d=$("date").value, p=$("plan").value;
+  Promise.all([
+    fetch("api/v1/timeline?date="+d+"&plan="+p).then(function(r){return r.json()}),
+    fetch("api/v1/control?plan="+p).then(function(r){return r.json()}),
+    fetch("api/v1/predict?date="+d+"&plan="+p).then(function(r){return r.json()}),
+    fetch("api/v1/model").then(function(r){return r.json()})
+  ]).then(function(res){ render(res[0], res[1]); renderML(res[2], res[3]); })
+    .catch(function(e){ showErr("Could not load data from the API: "+e.message); });
+}
+$("go").addEventListener("click", load);
+$("plan").addEventListener("change", load);
+(function(){
+  var t=new Date(), pad=function(n){return (n<10?"0":"")+n};
+  $("date").value=t.getFullYear()+"-"+pad(t.getMonth()+1)+"-"+pad(t.getDate());
+  function tick(){var n=new Date(); $("clock").textContent="Halifax · "+n.toLocaleString("en-CA");}
+  tick(); setInterval(tick,30000);
+  load();
+})();
+</script>
+</body>
+</html>
