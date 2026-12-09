@@ -471,3 +471,16 @@ Tests: `python3 -m unittest test_mvp_api` in `Backend/API`.
 Still open (owned by other sections of this document, not by the data API):
 run/artifact manifest storage (§5–§7), the PPO policy release (§5), and the
 frontend session channel (§7–§8).
+
+**Follow-up (team requests, same PR):** `POST /api/mvp/demo/run` runs the
+whole loop in one call — body `{scenario, seed, from, count}` returns a
+batch of chained steps (`demo-run-v1`): each step's decision is computed
+from the state produced by the previous steps' applied commands, and every
+step includes the simulator outcome (energy by type, total kWh, cost
+increment in CAD, per-room comfort) alongside — never inside — the
+house-state-v1 observation. The seed now has defined effects, reported in
+every run response as `seedEffects`: it selects the start date
+(2026-01-01 + seed mod 28 days) and the weather profile per date;
+occupancy stays scenario-defined (Appendix D) and is affected only
+indirectly through the start date's weekday/weekend. `demo-step-v1`
+responses also carry the same outcome block.
