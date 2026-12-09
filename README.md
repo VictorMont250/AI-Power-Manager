@@ -70,5 +70,6 @@ Two rooms, heating, lighting, and simulated conditions
 
 - [Project Proposal](docs/proposal.md)
 - [Project Overview](docs/project_overview.md)
+- [RL Agent MVP Requirements](MVP_REQUIREMENTS.md)
 - [RL Agent Architecture](Backend/RL_Agent/architecture.md)
 - [Contribution Guide](docs/CONTRIBUTION_GUIDE.md)
