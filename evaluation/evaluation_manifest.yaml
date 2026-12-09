@@ -5,19 +5,27 @@
 runs:
   - run_id: "eval-0001"            # unique ID, e.g. eval-0001, eval-0002
     date: "2026-12-00"             # YYYY-MM-DD
-    status: "planned"              # planned | running | complete | failed
+    status: "queued"               # queued | running | completed | failed | cancelled | interrupted
     scenario_id: "W1"              # ID from canonical_scenarios.md
     policy_type: "baseline"        # baseline | rule_based | trained_agent
     agent_version: ""              # checkpoint/version name, if trained agent
+    policy_checksum: ""            # immutable policy artifact checksum
     code_commit: ""                # git commit hash the run was made with
     seed: 42
+    environment_version: ""
+    scoring_version: ""
     weather_profile: ""            # e.g. winter-week, summer-week
-    occupancy_profile: ""          # e.g. weekday-occupied, night-sleep, away
+    occupancy_profile: ""          # approved scenario/profile ID
+    occupancy_profile_version: ""
     comfort_band_c:
-      occupied_low: 20
-      occupied_high: 22
-      away_low: 16
-      away_high: 28
+      occupied_low: null            # OPEN until approved; scope v1.1 proposes 20-23 C
+      occupied_high: null
+      sleeping_low: null
+      sleeping_high: null
+      unoccupied_low: null
+      unoccupied_high: null
+      whole_house_away_low: null
+      whole_house_away_high: null
     duration_days: 30
     time_step_minutes: 60
     result_files:

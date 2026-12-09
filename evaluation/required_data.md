@@ -11,12 +11,15 @@ Fields:
 
 - `run_id` - unique ID, same ID as in the evaluation manifest
 - `policy_type` - baseline | rule_based | trained_agent
-- `agent_version` - checkpoint/version name (trained agent only)
+- `agent_version` and immutable policy checksum (trained agent only)
 - `code_commit` - git commit hash
 - `seed`
-- `scenario_id` - ID from `canonical_scenarios.md`
+- `scenario_id` and occupancy-profile version from the approved scenario manifest
+- environment and scoring versions
 - `start_time`, `end_time` - simulated time range
 - `time_step_minutes`
+- terminal status and stop/failure reason; preserve partial outputs for
+  failed, cancelled, or interrupted runs
 
 ## File 2 - time series (CSV, one row per time step per room)
 
@@ -31,6 +34,8 @@ Columns:
 | indoor_temp_c | Indoor temperature |
 | outdoor_temp_c | Outdoor temperature |
 | occupancy | 0 = empty, 1 = occupied |
+| anyone_home | 0 = whole house vacant, 1 = someone home |
+| occupancy_profile | Approved profile ID/version used for this run |
 | light_level | Light level in the room |
 | hvac_mode | off / heat / cool / auto |
 | hvac_running | 0 or 1 |

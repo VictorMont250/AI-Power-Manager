@@ -9,7 +9,7 @@ run recorded in `evaluation_manifest.yaml`.
 - Code commit:
 - Seed: 42
 - Scenarios used: canonical scenarios (W1-W3, S1-S3, M1, P1, P2, O1, O2)
-- Comfort band (occupied): 20-22 C (confirm with team before final runs)
+- Approved occupied/sleeping/unoccupied/away comfort and safety limits: TBD
 - Policies compared: baseline (no agent), rule-based controller, trained agent
 
 ## Main results
@@ -42,6 +42,7 @@ run recorded in `evaluation_manifest.yaml`.
 
 ## Freeze checklist
 
+- [ ] Occupancy profile definitions and comfort/safety limits are approved and versioned
 - [ ] All runs saved and listed in the evaluation manifest
 - [ ] Scorecard numbers match the saved run files
 - [ ] Presentation slides use these exact numbers
