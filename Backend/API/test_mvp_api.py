@@ -91,5 +91,50 @@ class TestDemoStep(unittest.TestCase):
         self.assertIsNotNone(res["nextState"])
 
 
+class TestDemoRun(unittest.TestCase):
+    def test_from_and_count(self):
+        code, res = mvp.run_loop({"scenario": "routine", "seed": 42,
+                                  "from": 5, "count": 3})
+        self.assertEqual(code, 200)
+        self.assertEqual(res["schemaVersion"], "demo-run-v1")
+        self.assertEqual([s["step"] for s in res["steps"]], [5, 6, 7])
+        self.assertEqual(res["startDate"], "2026-01-15")
+
+    def test_steps_carry_outcome(self):
+        code, res = mvp.run_loop({"scenario": "routine", "seed": 42,
+                                  "from": 0, "count": 4})
+        self.assertEqual(code, 200)
+        for s in res["steps"]:
+            self.assertEqual(s["validation"]["status"], "ok")
+            self.assertIn("energy", s["outcome"])
+            self.assertIn("totalKwh", s["outcome"])
+            self.assertIn("costIncrementCad", s["outcome"])
+            self.assertIn("comfort", s["outcome"])
+        step_sum = round(sum(s["outcome"]["totalKwh"] for s in res["steps"]), 4)
+        self.assertEqual(step_sum, res["totals"]["totalKwh"])
+
+    def test_run_is_deterministic_and_seed_changes_inputs(self):
+        _, a = mvp.run_loop({"scenario": "routine", "seed": 42,
+                             "from": 0, "count": 6})
+        _, b = mvp.run_loop({"scenario": "routine", "seed": 42,
+                             "from": 0, "count": 6})
+        self.assertEqual(a, b)
+        _, c = mvp.run_loop({"scenario": "routine", "seed": 7,
+                             "from": 0, "count": 6})
+        self.assertNotEqual(a["startDate"], c["startDate"])
+        self.assertNotEqual(
+            a["steps"][0]["state"]["simulation"]["outdoorTempC"],
+            c["steps"][0]["state"]["simulation"]["outdoorTempC"])
+
+    def test_run_spans_midnight(self):
+        code, res = mvp.run_loop({"scenario": "home", "seed": 42,
+                                  "from": 22, "count": 4})
+        self.assertEqual(code, 200)
+        stamps = [s["state"]["simulation"]["timestamp"]
+                  for s in res["steps"]]
+        self.assertTrue(stamps[0].startswith("2026-01-15T22"))
+        self.assertTrue(stamps[-1].startswith("2026-01-16T01"))
+
+
 if __name__ == "__main__":
     unittest.main()

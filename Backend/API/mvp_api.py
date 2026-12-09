@@ -40,22 +40,55 @@ DEMO_SEED = 42
 POLICY_VERSION = "rule-baseline-mvp-001"
 TIME_STEP_MINUTES = 60
 
+# What the seed controls (also reported in every demo-run response):
+#   - start date: 2026-01-01 + (seed mod 28) days  (seed 42 -> 2026-01-15)
+#   - weather: the outdoor-temperature profile of every simulated date
+#   - occupancy is NOT randomised: it stays scenario-defined (team spec
+#     Appendix D). The seed only reaches occupancy indirectly, because a
+#     different start date can be a weekday or a weekend.
+SEED_EFFECTS = {
+    "startDate": "2026-01-01 + (seed mod 28) days",
+    "weather": "seeded outdoor-temperature profile per date",
+    "occupancy": "scenario-defined (Appendix D); the seed affects it only "
+                 "indirectly through the start date's weekday/weekend",
+}
 
-def demo_temps():
-    """Deterministic outdoor temperatures for the demo date, {hour: tempC}.
+_MONTH_BASE_C = {1: -6.0, 2: -5.0, 3: -1.0, 4: 4.0, 5: 9.0, 6: 14.0,
+                 7: 18.0, 8: 18.0, 9: 13.0, 10: 8.0, 11: 3.0, 12: -2.0}
 
-    A fixed daily curve (cold Halifax winter day). No network access and no
-    randomness beyond the fixed seed, so every run reproduces exactly.
+
+def seeded_start_date(seed):
+    """Deterministic run start date for a seed (seed 42 -> 2026-01-15)."""
+    from datetime import timedelta
+    return date(2026, 1, 1) + timedelta(days=int(seed) % 28)
+
+
+def seeded_temps(seed, d):
+    """Deterministic outdoor temperatures for one date, {hour: tempC}.
+
+    Seasonal base + daily curve + a per-(seed, date) jitter from a local
+    PRNG. No network access, so every (seed, date) reproduces exactly.
     """
+    import random
+    rng = random.Random(int(seed) * 1000003 + d.toordinal())
+    base = _MONTH_BASE_C[d.month] + rng.uniform(-2.0, 2.0)
     out = {}
     for h in range(24):
-        out[h] = round(-6.0 + 2.5 * math.sin((h - 9) / 24.0 * 2 * math.pi), 2)
+        curve = 2.5 * math.sin((h - 9) / 24.0 * 2 * math.pi)
+        out[h] = round(base + curve + rng.uniform(-0.8, 0.8), 2)
     return out
 
 
-def _frames(scenario):
-    frames, _ = core.simulate_day(DEMO_DATE, "tou", scenario,
-                                  temps=demo_temps())
+def demo_temps():
+    """Temperatures for the default demo (seed 42 on the demo date)."""
+    return seeded_temps(DEMO_SEED, DEMO_DATE)
+
+
+def _frames(scenario, d=DEMO_DATE, temps=None, overrides=None):
+    frames, _ = core.simulate_day(d, "tou", scenario,
+                                  temps=temps if temps is not None
+                                  else demo_temps(),
+                                  overrides=overrides)
     return frames
 
 
@@ -63,15 +96,11 @@ def _frames(scenario):
 # Section 3 - house-state-v1
 # --------------------------------------------------------------------------
 
-def build_house_state(scenario, step):
-    """Build one house-state-v1 object from the simulator frame at `step`."""
-    if scenario not in core.SCENARIOS:
-        raise ValueError("unknown scenario '%s' - valid: %s"
-                         % (scenario, ", ".join(sorted(core.SCENARIOS))))
-    if not isinstance(step, int) or not (0 <= step <= 23):
-        raise ValueError("step must be an integer 0-23")
-    frame = _frames(scenario)[step]
-    dt = datetime(DEMO_DATE.year, DEMO_DATE.month, DEMO_DATE.day, step)
+def _state_from_frame(d, step_index, frame):
+    """house-state-v1 for one simulator frame (step_index may exceed 23 in
+    a multi-day run; the timestamp carries the real date and hour)."""
+    hour = frame["step"]
+    dt = datetime(d.year, d.month, d.day, hour)
     cents, _period = core.price_at("tou", dt)
     rooms = {}
     for zid, rf in frame["rooms"].items():
@@ -88,8 +117,8 @@ def build_house_state(scenario, step):
     return {
         "schemaVersion": "house-state-v1",
         "simulation": {
-            "step": step,
-            "timestamp": "%sT%02d:00:00-04:00" % (DEMO_DATE.isoformat(), step),
+            "step": step_index,
+            "timestamp": "%sT%02d:00:00-04:00" % (d.isoformat(), hour),
             "timeZone": "America/Halifax",
             "timeStepMinutes": TIME_STEP_MINUTES,
             "outdoorTempC": frame["outdoorTempC"],
@@ -99,6 +128,16 @@ def build_house_state(scenario, step):
         "household": {"anyoneHome": frame["occupancy"]["anyoneHome"]},
         "rooms": rooms,
     }
+
+
+def build_house_state(scenario, step):
+    """Build one house-state-v1 object from the simulator frame at `step`."""
+    if scenario not in core.SCENARIOS:
+        raise ValueError("unknown scenario '%s' - valid: %s"
+                         % (scenario, ", ".join(sorted(core.SCENARIOS))))
+    if not isinstance(step, int) or not (0 <= step <= 23):
+        raise ValueError("step must be an integer 0-23")
+    return _state_from_frame(DEMO_DATE, step, _frames(scenario)[step])
 
 
 # --------------------------------------------------------------------------
@@ -179,7 +218,7 @@ def decide(state):
     lighting hours while occupied. Returns a policy-decision-v1 object whose
     `commands` list contains only changes from the current state.
     """
-    step = state["simulation"]["step"]
+    step = int(state["simulation"]["timestamp"][11:13])  # hour of day
     anyone = state["household"]["anyoneHome"]
     requested = {}
     commands = []
@@ -295,6 +334,17 @@ def run_batch(body):
 # Section 7/8 - demo step: validate, apply through the simulator, report
 # --------------------------------------------------------------------------
 
+def _outcome(frame):
+    """Energy, cost and comfort produced by the simulator for one step.
+
+    These are simulator outcomes for the operator/demo view; they are never
+    part of the house-state-v1 observation sent to the policy (section 3).
+    """
+    return {"energy": frame["energy"], "totalKwh": frame["totalKwh"],
+            "costIncrementCad": frame["costIncrement"],
+            "comfort": frame["comfort"]}
+
+
 def demo_step(body):
     """Apply one decision's commands for one step and return demo-step-v1.
 
@@ -314,22 +364,78 @@ def demo_step(body):
         return 200, {"schemaVersion": "demo-step-v1", "state": state,
                      "decision": decision,
                      "validation": {"status": "rejected", "errors": errors},
-                     "nextState": None}
+                     "nextState": None, "outcome": None}
     overrides = {step: per_room} if per_room else {}
-    frames, _ = core.simulate_day(DEMO_DATE, "tou", scenario,
-                                  temps=demo_temps(), overrides=overrides)
-    frame = frames[step]
-    next_state = build_house_state(scenario, step)
-    for zid, rf in frame["rooms"].items():
-        next_state["rooms"][zid].update({
-            "indoorTempC": rf["indoorTempC"], "lightOn": rf["lightOn"],
-            "hvac": {"mode": rf["requestedHvacMode"],
-                     "targetC": rf["targetC"],
-                     "running": rf["hvacRunning"]}})
+    frame = _frames(scenario, overrides=overrides)[step]
     return 200, {"schemaVersion": "demo-step-v1", "state": state,
                  "decision": decision,
                  "validation": {"status": "ok", "errors": []},
-                 "nextState": next_state}
+                 "nextState": _state_from_frame(DEMO_DATE, step, frame),
+                 "outcome": _outcome(frame)}
+
+
+def run_loop(body):
+    """Run the whole loop for a batch of steps in one call (demo-run-v1).
+
+    Body: {scenario, seed, from, count}. Steps are chained: each step's
+    decision is computed from the state produced by all previous steps'
+    applied commands, and its validated commands are applied through the
+    simulator before the next step starts. `from` is a step offset from
+    the run's start date; a run may span several days (count up to 168).
+    Every step returns its state, decision, validation outcome, resulting
+    state, and the simulator outcome (energy, cost, comfort).
+    """
+    from datetime import timedelta
+    scenario = body.get("scenario", "routine")
+    if scenario not in core.SCENARIOS:
+        return 400, {"error": "unknown scenario '%s' - valid: %s"
+                              % (scenario, ", ".join(sorted(core.SCENARIOS)))}
+    seed = body.get("seed", DEMO_SEED)
+    start = body.get("from", 0)
+    count = body.get("count", 24)
+    if not isinstance(seed, int) or not isinstance(start, int) \
+            or not isinstance(count, int):
+        return 400, {"error": "'seed', 'from' and 'count' must be integers"}
+    if start < 0 or not (1 <= count <= 168):
+        return 400, {"error": "'from' must be >= 0 and 'count' 1-168"}
+    start_date = seeded_start_date(seed)
+    overrides = {}                      # date -> {hour: per_room}
+    steps = []
+    totals = {"totalKwh": 0.0, "costCad": 0.0}
+    for g in range(start, start + count):
+        d = start_date + timedelta(days=g // 24)
+        hour = g % 24
+        temps = seeded_temps(seed, d)
+        day_overrides = overrides.setdefault(d, {})
+        frame = _frames(scenario, d=d, temps=temps,
+                        overrides=day_overrides)[hour]
+        state = _state_from_frame(d, g, frame)
+        decision = decide(state)
+        per_room, errors = core.validate_commands(decision["commands"])
+        if errors:
+            steps.append({"step": g, "state": state, "decision": decision,
+                          "validation": {"status": "rejected",
+                                         "errors": errors},
+                          "nextState": None, "outcome": None})
+            continue
+        if per_room:
+            day_overrides[hour] = per_room
+            frame = _frames(scenario, d=d, temps=temps,
+                            overrides=day_overrides)[hour]
+        outcome = _outcome(frame)
+        totals["totalKwh"] += frame["totalKwh"]
+        totals["costCad"] += frame["costIncrement"]
+        steps.append({"step": g, "state": state, "decision": decision,
+                      "validation": {"status": "ok", "errors": []},
+                      "nextState": _state_from_frame(d, g, frame),
+                      "outcome": outcome})
+    totals = {k: round(v, 4) for k, v in totals.items()}
+    return 200, {"schemaVersion": "demo-run-v1", "scenario": scenario,
+                 "seed": seed, "seedEffects": SEED_EFFECTS,
+                 "startDate": start_date.isoformat(),
+                 "from": start, "count": count,
+                 "policyVersion": POLICY_VERSION,
+                 "totals": totals, "steps": steps}
 
 
 # --------------------------------------------------------------------------
@@ -400,6 +506,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(code, obj)
             if u.path == "/api/mvp/demo/step":
                 code, obj = demo_step(body)
+                return self._send(code, obj)
+            if u.path == "/api/mvp/demo/run":
+                code, obj = run_loop(body)
                 return self._send(code, obj)
             return self._send(404, {"error": "not found", "path": u.path})
         except Exception as e:
