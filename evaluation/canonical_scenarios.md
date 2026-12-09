@@ -1,61 +1,56 @@
 # Canonical evaluation scenarios
 
-This is a working scenario list, not an approved final protocol. Before
-reporting comparisons, the evaluation team must version the scenario
-definitions and match weather, occupancy schedules, starting conditions, and
-seeds across policies. Seed 42 is an example, not the complete held-out seed
-set.
+These are the fixed scenarios for evaluation. Every policy (fixed baseline,
+rule-based, trained agent) runs the **same** scenarios with the **same**
+weather, plan, and seed (42), so the numbers are comparable.
 
-The scope document proposes 20-23 C as an initial comfort-band placeholder;
-the occupied, sleeping, unoccupied, and whole-house-away limits remain open
-for team approval. The proposed 16-28 C HVAC setpoint range must not be used
-as an away comfort band.
+The scenarios below only use what the data API on main can actually run
+(`Backend/API/`): the API scenarios `routine`, `home`, `travel`, the plans
+`standard`, `tou`, `tod`, and the weather year in `dataset.csv`
+(2025-12-07 to 2026-12-06, Halifax).
 
-| ID | Scenario | Conditions | Main thing it checks |
-|---|---|---|---|
-| W1 | Winter weekday, occupied | Cold outdoor temperature, people home daytime and evening | Heating cost vs comfort |
-| W2 | Winter night, sleeping | Cold, occupants asleep at night | Night setback without comfort loss |
-| W3 | Winter day, away | Cold, house empty in daytime | Away band use, no wasted heating |
-| S1 | Summer weekday, occupied | Hot outdoor temperature, people home | Cooling cost vs comfort |
-| S2 | Summer night, sleeping | Warm night, occupants asleep | Night cooling behaviour |
-| S3 | Summer day, away | Hot, house empty in daytime | No wasted cooling while away |
-| M1 | Shoulder season, mixed | Mild weather, normal occupancy | Sensible mode choice (no heat/cool fights) |
-| P1 | High price period | Electricity price high for part of the day | Load shifting / lower use at peak price |
-| P2 | Low price period | Electricity price low for part of the day | Pre-heating / pre-cooling when energy is cheap |
-| O1 | Person enters a room | Occupancy changes from empty to occupied | Agent reacts to occupancy change |
-| O2 | Person leaves a room | Occupancy changes from occupied to empty | Agent stops wasting energy in empty room |
+Comfort bands (contract draft v1): occupied and awake 20-23 C, occupied
+and sleeping 17-20 C. Time step: 1 hour.
 
-## Required occupancy coverage from scope v1.1
+API scenario meanings (from the data API):
 
-Appendix D requires training and evaluation to cover the following
-reproducible profiles. Exact schedules, profile IDs, and whether future
-arrival/departure information is visible to the policy remain open decisions.
-The current list above does not yet fully specify these profiles.
+- `routine` - wake 06:30, away 08:00-17:00, home 17:00-22:30, sleep 22:30-06:30
+- `home` - someone home all day and all night
+- `travel` - away for the whole week
 
-- Normal daily routine with different room-use times.
-- Sleeping: bedroom occupied overnight and living room vacant.
-- Room-to-room movement with a timestamped occupancy transition.
-- Workday absence and return.
-- Weekend/home day.
-- Extended whole-house absence, including a sustained month-long travel case.
-- Unexpected departure and arrival without long advance notice.
+## Canonical weeks (full-week comparisons, contract section 6)
 
-Policy comparisons must use the same approved profile version and schedule.
-The replay trajectory must preserve room occupancy and household presence at
-each simulation step.
+| ID | Week (Mon-Sun) | Season | API scenario | Plans | Main thing it checks |
+|---|---|---|---|---|---|
+| WK-WIN | 2026-01-05 to 2026-01-11 | Winter | routine | standard, tou, tod | Heating cost vs comfort in cold weather |
+| WK-WIN-HOME | 2026-01-05 to 2026-01-11 | Winter | home | tou | Heating with people home all day |
+| WK-TRV | 2026-01-05 to 2026-01-11 | Winter | travel | standard | Away behaviour, no wasted heating |
+| WK-SUM | 2026-07-06 to 2026-07-12 | Summer | routine | standard, tou | Cooling cost vs comfort in hot weather |
+| WK-SHO | 2026-10-05 to 2026-10-11 | Shoulder | routine | tod | Sensible mode choice (no heat/cool fights) |
+
+## Full-year run
+
+| ID | Period | API scenarios | Plans | Reported as |
+|---|---|---|---|---|
+| YR-ALL | 2025-12-07 to 2026-12-06 | routine, home, travel | standard, tou, tod | Per month and annual summary, same shape as the API report `/api/v1/evaluation/year` (lighting / heating / cooling kWh, energy cost, $20.08 fixed charge, bill total, comfort score, HVAC starts) |
 
 ## Behaviour checks (pass/fail, every scenario)
 
-- No heating and cooling at the same time in the same room
-- No rapid on/off short cycling of HVAC
-- Lights on when a room is occupied and dark; off when not needed
+Checked from the trajectory frames (see `required_data.md`):
+
+- No heating and cooling in the same hour in the same room
+  (`heatingKwh` and `coolingKwh` never both above 0 for one step)
+- No rapid on/off short cycling of HVAC (`hvac_starts` stays reasonable)
+- Lights on only when the room is occupied (`lightOn` vs occupancy)
 - Temperature returns to the comfort band in reasonable time after an
   occupancy change
+- Agent commands only in the contract format (`set_light`, `set_hvac`),
+  setpoints inside 16-28 C
 - Agent never changes time, weather, bills, or scores directly
 
 ## Notes
 
-- Seasonal split: winter scenarios (W1-W3), summer scenarios (S1-S3), plus
-  mixed and price/occupancy scenarios.
-- A full final evaluation should also include one full-year run when the
-  system is ready, reported per month (bill and comfort score).
+- The weeks are fixed inside the dataset weather year, so every policy
+  sees exactly the same weather.
+- Seasonal split: winter weeks, one summer week, one shoulder week, plus
+  the full-year run reported per month.

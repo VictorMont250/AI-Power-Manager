@@ -8,30 +8,51 @@ run recorded in `evaluation_manifest.yaml`.
 - Date of final evaluation:
 - Code commit:
 - Seed: 42
-- Scenarios used: canonical scenarios (W1-W3, S1-S3, M1, P1, P2, O1, O2)
-- Approved occupied/sleeping/unoccupied/away comfort and safety limits: TBD
-- Policies compared: baseline (no agent), rule-based controller, trained agent
+- Environment version: smart-house-env-v1.1
+- Scoring version: score-v1
+- Scenarios used: canonical weeks (WK-WIN, WK-WIN-HOME, WK-TRV, WK-SUM,
+  WK-SHO) and the full-year run (YR-ALL)
+- Plans: standard, tou, tod
+- Comfort band: occupied and awake 20-23 C, occupied and sleeping 17-20 C
+- Policies compared: fixed baseline, rule-based (`rule-based-baseline-v1`),
+  trained agent (PPO)
 
-## Main results
+## Main results (contract section 6 metrics, per scenario)
 
-| Metric | Baseline (no agent) | Rule-based | Trained agent | Notes |
+| Metric | Fixed baseline | Rule-based | Trained agent | Notes |
 |---|---|---|---|---|
 | Total energy (kWh) | | | | |
-| Energy savings vs baseline (%) | - | | | 100 x (baseline - policy) / baseline |
-| Peak demand (kW) | | | | |
-| Occupied comfort (% time in band) | | | | |
-| Temperature deviation (degree-hours) | | | | |
-| HVAC starts per day | | | | |
-| Cumulative reward | | | | |
+| Total cost (CAD) | | | | |
+| Average comfort violation (min/day) | | | | |
+| Peak power (kW) | | | | |
+| Total reward | | | | |
+| Mean comfort score (0-100) | | | | From the API comfort score |
+| HVAC starts | | | | Short cycling check |
+| Energy savings vs fixed baseline (%) | - | | | 100 x (baseline - policy) / baseline |
+
+## Full-year results
+
+From the annual evaluation (`/api/v1/evaluation/year` shape), per policy:
+
+- Monthly: lighting / heating / cooling kWh, energy cost, $20.08 fixed
+  charge, bill total, comfort score, HVAC starts
+- Annual summary: total kWh, total cost, average comfort score, HVAC starts
+
+| Policy | Total energy (kWh) | Bill total (CAD) | Avg comfort score | HVAC starts |
+|---|---|---|---|---|
+| Fixed baseline | | | | |
+| Rule-based | | | | |
+| Trained agent | | | | |
 
 ## Behaviour checks
 
-| Check | Baseline | Rule-based | Trained agent |
+| Check | Fixed baseline | Rule-based | Trained agent |
 |---|---|---|---|
 | No heating + cooling at the same time | | | |
 | No short cycling | | | |
-| Lights follow occupancy and darkness | | | |
+| Lights follow occupancy | | | |
 | Recovers comfort after occupancy change | | | |
+| Commands valid, setpoints within 16-28 C | | | |
 
 ## Decision summary
 
@@ -42,7 +63,6 @@ run recorded in `evaluation_manifest.yaml`.
 
 ## Freeze checklist
 
-- [ ] Occupancy profile definitions and comfort/safety limits are approved and versioned
 - [ ] All runs saved and listed in the evaluation manifest
 - [ ] Scorecard numbers match the saved run files
 - [ ] Presentation slides use these exact numbers

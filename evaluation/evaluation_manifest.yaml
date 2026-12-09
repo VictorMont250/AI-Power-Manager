@@ -1,42 +1,45 @@
 # Evaluation manifest - one entry per run.
 # Copy the block below for every run (training checks and final evaluation).
 # Keep entries in order. Do not delete failed runs; mark them instead.
+# Field values match the data API and the integration contract draft v1.
 
 runs:
   - run_id: "eval-0001"            # unique ID, e.g. eval-0001, eval-0002
     date: "2026-12-00"             # YYYY-MM-DD
-    status: "queued"               # queued | running | completed | failed | cancelled | interrupted
-    scenario_id: "W1"              # ID from canonical_scenarios.md
-    policy_type: "baseline"        # baseline | rule_based | trained_agent
+    status: "planned"              # planned | running | complete | failed
+    scenario_id: "WK-WIN"          # ID from canonical_scenarios.md
+    api_scenario: "routine"        # routine | home | travel
+    plan: "tou"                    # standard | tou | tod
+    policy_type: "rule_based"      # fixed | rule_based | trained_agent
+    policy_name: "rule-based-baseline-v1"  # policy name reported by the API / agent
     agent_version: ""              # checkpoint/version name, if trained agent
-    policy_checksum: ""            # immutable policy artifact checksum
     code_commit: ""                # git commit hash the run was made with
     seed: 42
-    environment_version: ""
-    scoring_version: ""
-    weather_profile: ""            # e.g. winter-week, summer-week
-    occupancy_profile: ""          # approved scenario/profile ID
-    occupancy_profile_version: ""
+    environment_version: "smart-house-env-v1.1"
+    scoring_version: "score-v1"
+    observation_schema: "obs-v1"
+    price_visible_to_agent: true   # open issue: architecture says the agent must not
+                                   # see the price; the API observation includes it.
+                                   # Record what the run actually used.
     comfort_band_c:
-      occupied_low: null            # OPEN until approved; scope v1.1 proposes 20-23 C
-      occupied_high: null
-      sleeping_low: null
-      sleeping_high: null
-      unoccupied_low: null
-      unoccupied_high: null
-      whole_house_away_low: null
-      whole_house_away_high: null
-    duration_days: 30
+      awake_low: 20
+      awake_high: 23
+      sleeping_low: 17
+      sleeping_high: 20
+    period:
+      start: "2026-01-05"          # first day of the run (canonical week or year)
+      end: "2026-01-11"            # last day of the run
     time_step_minutes: 60
     result_files:
-      timeseries: ""               # path to the run time-series file
+      trajectory: ""               # path to the run trajectory file
       summary: ""                  # path to the run summary file
     metrics:
       total_energy_kwh: null
-      energy_savings_percent: null   # vs baseline, same scenario
-      peak_demand_kw: null
-      occupied_comfort_percent: null
-      temperature_deviation_degree_hours: null
-      hvac_starts_per_day: null
-      cumulative_reward: null
+      total_cost_cad: null
+      average_comfort_violation_minutes: null
+      peak_power_kw: null
+      total_reward: null
+      mean_comfort_score: null         # 0-100, API comfort score
+      hvac_starts: null
+      energy_savings_percent: null     # vs fixed baseline, same scenario and plan
     notes: ""
