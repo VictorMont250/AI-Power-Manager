@@ -16,7 +16,7 @@ import csv, json, os, pickle, sys
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import api as A
+import Backend.API.api as A
 
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import train_test_split
