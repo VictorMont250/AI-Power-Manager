@@ -443,3 +443,31 @@ those thresholds.
    apply commands through the shared simulator, and show before/action/after.
 5. **Scope expansion:** add approved occupancy coverage, longer/full-year
    evaluation, trajectory chunking, and richer dashboard or 3D playback.
+
+---
+
+## 12. Implementation — Data API MVP contract layer (Seungjae)
+
+Added under these requirements as a separate module, `Backend/API/mvp_api.py`
+(existing `api.py` behaviour is unchanged). It implements the data-API-owned
+parts of this document on top of the existing simulator:
+
+| MVP section | Implementation |
+|---|---|
+| §3 Shared state contract | `build_house_state()` returns `house-state-v1` objects (simulation / electricity / household / rooms with `hvac{mode,targetC,running}`), built from the authoritative simulator frames — never reconstructed independently. |
+| §4 Batched inference | `POST /api/mvp/inference/batch` implements `inference-batch-v1`: one result per `requestId`, per-item errors (`invalid_observation`, `duplicate_request_id`) never discard other results, an unsupported `policyVersion` fails the batch explicitly. Decisions use `policy-decision-v1` (`requestedState` + change-only `commands`). |
+| §7 Scenario / feature access | `GET /api/mvp/scenarios` returns scenario metadata (`id, name, category, description`) and one-day summaries; `GET /api/mvp/features` returns the feature catalog; `GET /api/mvp/features/vector` returns one room's feature vector in catalog order. |
+| §7/§8 Demo step | `POST /api/mvp/demo/step` validates commands with the same validator as `api.py`, applies them through the simulator, and returns `demo-step-v1` with the exact input state, the decision, the validation outcome, and the resulting state. Rejected commands are recorded, never coerced. |
+| §8 Seeded demo | Demo states use a fixed date (2026-01-15) and a deterministic temperature profile (seed 42). No live or external data source is used, and the same state + deterministic policy always produces the same decision. |
+
+The policy served is the deterministic rule-based baseline
+`rule-baseline-mvp-001` (occupied → normal setpoint, empty room in an
+occupied house → 2 °C setback, empty house → 15 °C away floor). It only
+proposes a requested state; the simulator owns all physical outcomes.
+
+Run it with `python3 mvp_api.py` (port `MVP_API_PORT`, default 8138).
+Tests: `python3 -m unittest test_mvp_api` in `Backend/API`.
+
+Still open (owned by other sections of this document, not by the data API):
+run/artifact manifest storage (§5–§7), the PPO policy release (§5), and the
+frontend session channel (§7–§8).
