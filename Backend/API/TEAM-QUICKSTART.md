@@ -28,6 +28,8 @@ Parameters you can change:
 - `scenario` — `routine` (out 9–5 on weekdays), `home` (home all day),
   `travel` (away; prototype target is 15 °C, matching the approved minimum
   numerically but not guaranteeing an indoor-temperature floor)
+- These are legacy API scenarios. Use the approved occupancy/activity
+  schedules in `MVP_REQUIREMENTS.md` section 3 for training.
 - `date` — any date, format `YYYY-MM-DD`
 
 Just paste a URL into your browser to see the JSON.

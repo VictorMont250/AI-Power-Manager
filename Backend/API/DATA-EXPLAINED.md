@@ -29,6 +29,9 @@ evaluation.
 
 ## 3. Occupancy scenarios (why energy changes when nobody is home)
 
+These describe legacy API behavior, not the approved training profiles in
+`MVP_REQUIREMENTS.md` section 3.
+
 - `routine` — weekdays: everyone out 09:00–17:00. Empty rooms get a
   **−2 °C setback** (heated less); lights only turn on in occupied rooms.
 - `home` — someone is home all day, normal heating everywhere.

@@ -178,13 +178,14 @@ deployable commands. Keep the PPO action space provisional until resolved.
 
 ### 5. Occupancy profiles
 
-**Assessment: Partial; candidate profiles exist, but the MVP-approved profile
-definitions and visibility rules are missing.**
+**Assessment: Partial; initial wake/sleep and room-occupancy schedules are
+approved. Profile assignment, versioning, seeded variation, and visibility
+rules remain open.**
 
 **What the documents define:** MVP section 2 assigns occupancy schedules to
 the Simulator/environment. Section 3 prohibits future occupancy information
 unless approved and consistently available. Section 10, decision 4 leaves
-profiles, visibility, and version ownership open.
+profile assignment/versioning, seeded variation, and policy visibility open.
 
 [evaluation/canonical_scenarios.md, “Occupancy profiles”](../../evaluation/canonical_scenarios.md#canonical-evaluation-scenarios)
 lists `routine`, `home`, and `travel` based on the data API, but those are not
@@ -194,15 +195,23 @@ defined or approved in the MVP. Its `routine` schedule (wake 06:30, away
 describes weekday absence from 09:00–17:00. Neither should be treated as the
 authoritative training profile without approval.
 
+The approved wake/sleep times are Working weekday (07:00–23:00), Weekend
+(09:00–00:00), and Stay-at-home (07:00–22:00), in the simulation's configured
+local time zone. MVP section 3 also provides approved room-occupancy schedules
+for those profiles. Profile assignment/versioning, seeded variation, and
+policy visibility still require approval. The existing API `routine`, `home`,
+and `travel` schedules remain prototype behavior and are not the approved
+training schedules.
+
 **Responsible:** Simulator/environment team owns schedules. Backend and the
 project team must agree what occupancy information is exposed to the policy.
 No individual decision-maker is named.
 
-**Question to unblock:** “Which versioned occupancy profiles and exact
-room-level schedules are approved for training? May training sample among
-those profiles or vary schedules within a profile, and if so, what variation
-is permitted? Which current occupancy fields may the policy observe, and may
-it observe planned arrivals/departures?”
+**Question to unblock:** “How are the approved profiles assigned and
+versioned? May training sample among those profiles or vary schedules within
+a profile, and if so, what variation is permitted? Which current
+occupancy/activity fields may the policy observe, and may it observe planned
+arrivals/departures?”
 
 **RL dependency:** Blocks scenario reset/sampling, reproducible episode
 generation, occupancy-related observation fields, and meaningful training
@@ -247,7 +256,8 @@ evaluation and demo.
 ### 7. Training reward
 
 **Assessment: Partial; a proposed structure exists, but no executable reward
-definition or lighting-need condition is approved.**
+definition is approved. The lighting-need condition and awake/asleep states
+are approved, but the activity schedule and penalty calculation remain open.**
 
 **What the documents define:** MVP section 5 gives a proposed weighted
 structure for discomfort, energy cost, lighting, and equipment switching.
@@ -255,19 +265,19 @@ Normalization scales are approved: discomfort 2 °C·h, energy cost 1 CAD,
 lighting 1 room-hour, and equipment switching 2 starts; each normalized
 component is divided by its scale. Initial weights are approved: discomfort
 1.0, energy cost 0.3, lighting 0.5, and equipment switching 0.1. Component
-calculations, lighting need, and reward version remain open. Clipping
-normalized components is not allowed in the initial reward version. The API
-has per-room `light_hours` schedules, but these are prototype behavior and do
-not define the approved lighting-need criteria.
+calculations, the awake/asleep schedule for lighting need, and reward version
+remain open. Lighting is needed when a room is occupied and its occupants are
+awake. Clipping normalized components is not allowed in the initial reward
+version. The API has per-room `light_hours` schedules, but these are prototype
+behavior and do not define the approved lighting-need criteria.
 MVP section 2 assigns reward-relevant outcomes to the Simulator/environment;
 section 10, decision 6 requires the reward decisions before baseline training.
 
 The [RL Agent guidance, “Physics and Reward Function Rules”](AGENTS.md#8-physics-and-reward-function-rules)
-requires descriptive code names and approved criteria; it does not approve
-values. Candidate initial weights are discomfort 1.0, energy cost 0.3,
-lighting 0.5, and equipment switching 0.1; they remain unapproved. A legacy
-invalid-command penalty of 1.0 is not included in the MVP formula, and
-invalid-action reward treatment remains open.
+requires descriptive code names and approved criteria. The initial weights
+and normalization scales above are approved. A legacy invalid-command penalty
+of 1.0 is not included in the MVP formula, and invalid-action reward treatment
+remains open.
 
 **Responsible:** Project team approves the criteria and trade-offs.
 Simulator/environment provides the authoritative outcomes and units.

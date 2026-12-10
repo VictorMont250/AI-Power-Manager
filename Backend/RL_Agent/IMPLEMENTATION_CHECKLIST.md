@@ -41,10 +41,11 @@ reimplement its physical transitions.
   Simulator/environment: confirm allowed lighting/HVAC controls, mode rules,
   setpoint range/increment, complete desired-state versus changed-command
   semantics, and handling of duplicate/conflicting commands.
-- [ ] **Approve occupancy and policy visibility.** Simulator/environment,
-  Backend, and project decision-makers: publish versioned occupancy profiles
-  and schedules; confirm any seeded variation and whether planned occupancy is
-  excluded from policy inputs.
+- [ ] **Implement occupancy profiles and finalize policy visibility.**
+  Simulator/environment and Backend: implement the approved room-occupancy
+  and wake/sleep schedules in versioned profiles. Define profile assignment,
+  any seeded variation, and whether activity/planned occupancy is excluded
+  from policy inputs.
 - [ ] **Approve comfort and safety criteria.** Project decision-makers and
   Simulator/environment: specify applicable comfort bands and absolute safety
   limits; the simulator implements and enforces physical safety constraints.

@@ -132,7 +132,39 @@ time step, temperature values, price, currency, and room identifiers are
 examples; confirm them with the teams. Do not send future occupancy schedules
 to the policy unless that information is approved and consistently available
 during training and evaluation. `occupantCount` and `asleep` are not required
-for this MVP; add them only if the team approves their semantics and use.
+as policy-observation fields by default. To calculate lighting need under
+section 5, the simulator must have or derive current room occupancy and
+awake/asleep status. The approved source is the simulator's versioned
+occupancy profiles extended with occupant activity, including awake/asleep
+status. The following initial wake/sleep times are approved and use the
+simulation's configured local time zone:
+
+| Occupancy profile | Wake-up | Sleep begins |
+|---|---:|---:|
+| Working weekday | 07:00 | 23:00 |
+| Weekend | 09:00 | 00:00 |
+| Stay-at-home | 07:00 | 22:00 |
+
+Occupants are awake from wake-up until sleep begins; sleeping continues until
+the next wake-up. These times define activity only, not room occupancy or which
+profile applies on a given date. Whether awake/asleep status is exposed to the
+policy remains **OPEN**.
+
+The following room-occupancy schedules are also approved. Times use the
+simulation's configured local time zone; intervals include their start and
+exclude their end. `Away` means neither modeled room is occupied.
+
+| Time | Working weekday | Weekend | Stay-at-home |
+|---|---|---|---|
+| 00:00–07:00 | Bedroom | Bedroom | Bedroom |
+| 07:00–08:00 | Living room | Bedroom | Living room |
+| 08:00–09:00 | Away | Bedroom | Living room |
+| 09:00–12:00 | Away | Living room | Living room |
+| 12:00–14:00 | Away | Away | Bedroom |
+| 14:00–15:00 | Away | Away | Living room |
+| 15:00–17:00 | Away | Living room | Living room |
+| 17:00–22:00 | Living room | Living room | Living room |
+| 22:00–24:00 | Bedroom | Living room | Bedroom |
 
 ### Observation rules
 
@@ -313,11 +345,11 @@ reward_t = -(
 - `energy_cost_t`: energy cost at time step `t`, using approved energy and
   electricity-price units. Approved scale: **1 CAD**.
 - `lighting_penalty_t`: lighting-related penalty at time step `t`, as defined
-  by the approved training criteria. The API prototype has per-room
-  `light_hours` schedules, but those schedules do not define when lighting is
-  needed for training. The need criteria, including whether to use a daytime
-  interval or the API schedules as a proxy, remain **OPEN**. The penalty
-  calculation and units remain **OPEN**. Approved scale: **1 room-hour**.
+  by the approved training criteria. Lighting is needed when a room is
+  occupied and its occupants are awake, according to the approved activity
+  schedule in section 3. The API prototype's per-room `light_hours` schedules
+  do not define this need. The penalty calculation and its units remain
+  **OPEN**. Approved scale: **1 room-hour**.
 - `equipment_switching_penalty_t`: equipment switching penalty at time step
   `t`, as defined by the approved training criteria, measured in starts.
   Approved scale: **2 starts**.
@@ -488,15 +520,17 @@ not by itself a performance target or an evaluation success threshold.
 1. Canonical room IDs, observation/action/command schemas, units, and versions.
 2. Simulation time step and authoritative simulator ownership/interface.
 3. HVAC target range, increments, action encoding, and command update semantics.
-4. Occupancy profiles, observation visibility of planned arrivals/departures,
-   and scenario/version ownership.
+4. Profile assignment/version ownership, observation visibility of planned
+   arrivals/departures and awake/asleep status, and seeded profile variation.
+   Extending simulator-owned profiles with occupant activity, the wake/sleep
+   times, and the room-occupancy schedules in section 3 are approved.
 5. Comfort bands and any safety limits other than the approved 15 °C minimum
    indoor temperature across occupied, sleeping, unoccupied, and
    whole-house-away scenarios.
-6. Component calculations (including the lighting-need definition and
-   lighting penalty) and reward version for the proposed training reward
-   structure in section 5. The normalization scales, division by those scales,
-   initial weights, and no-clipping behavior are approved.
+6. Component calculations (including the lighting penalty) and reward version
+   for the proposed training reward structure in section 5. The lighting-need
+   condition is approved. The normalization scales, division by those scales,
+   initial weights, and no-clipping behavior are also approved.
 7. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
 
 ## 11. Suggested delivery sequence

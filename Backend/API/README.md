@@ -24,7 +24,9 @@ is the data / environment platform component).
   (`routine` / `home` / `travel`), per-room setback when a room is empty, and a
   prototype 15 °C away setpoint. This matches the approved 15 °C MVP safety
   minimum numerically, but does not guarantee that actual indoor temperatures
-  stay above the minimum in every occupancy scenario.
+  stay above the minimum in every occupancy scenario. These legacy API
+  occupancy schedules do not match the approved training profiles in
+  `MVP_REQUIREMENTS.md` section 3.
 - **Environment contract** — versioned observation schema (`obs-v1`), typed
   command validation (`set_light` / `set_hvac`), hourly playback frames with
   indoor-temperature dynamics and thermostat deadband, and a full-year
@@ -149,16 +151,19 @@ only — `/api/v1/predict` returns ML and physics values side by side.
 
 ## Alignment with the team spec (Smart House Team Scope & Delivery Plan v1.1)
 
-This API implements the data/environment contract of the team document:
+This API documents prototype behavior. Where its occupancy schedules differ
+from the approved profiles in `MVP_REQUIREMENTS.md` section 3, the MVP
+requirements are authoritative and the API remains to be aligned:
 
 - **§1 / §3.5 — two rooms**: `living` and `bedroom` only.
 - **Appendix D — occupancy**: occupancy is environment state, not a policy
   action. Scenarios: weekday routine with 09:00–17:00 workday absence,
-  home-all-day, and extended travel. The prototype applies a −2 °C setback to
-  empty rooms and uses a 15 °C away setpoint. The 15 °C value matches the
-  approved minimum numerically, but the prototype does not guarantee that
-  actual indoor temperatures stay above it across all scenarios. Lights turn
-  on only in occupied rooms.
+  home-all-day, and extended travel are legacy API scenarios and are not the
+  approved training profiles. The prototype applies a −2 °C setback to empty
+  rooms and uses a 15 °C away setpoint. The 15 °C value matches the approved
+  minimum numerically, but the prototype does not guarantee that actual indoor
+  temperatures stay above it across all scenarios. Lights turn on only in
+  occupied rooms.
 - **§3.2 — observation schema `obs-v1`**: context (hour, day of year, season,
   outdoor temp), price, per-room state, occupancy. Comfort score and cost are
   deliberately **not** exposed to the policy.
