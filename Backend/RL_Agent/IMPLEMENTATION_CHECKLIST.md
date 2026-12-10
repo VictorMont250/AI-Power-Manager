@@ -1,6 +1,6 @@
 # Smart Home RL Implementation Checklist
 
-Status assessed: 2026-12-09
+Status assessed: 2026-12-10
 
 This checklist follows the authoritative [MVP requirements](../../MVP_REQUIREMENTS.md).
 Items marked **OPEN** or **BLOCKED** are decisions or deliverables that must
@@ -14,9 +14,10 @@ reimplement its physical transitions.
   `__init__()`, `reset()`, `step()`, configurable observation/action/reward
   hooks, an initial simulator protocol, and YAML configuration loading.
 - [x] **Foundation validation with a fake simulator.** The project test suite
-  passed 19 tests, including Gymnasium `check_env()`, observation validation,
+  passed 35 tests, including Gymnasium `check_env()`, observation validation,
   sampled/invalid placeholder actions, reset/termination/truncation behavior,
-  seed forwarding, and separation of the observation from simulator `info`.
+  seed forwarding, mapper validation, and separation of the observation from
+  simulator `info`.
 - [ ] **Not yet an operational smart-home environment.** The default
   observation is a one-element `float32` vector; the default action space is
   `Discrete(1)`; the default action translator is identity; and no authoritative
@@ -67,24 +68,34 @@ reimplement its physical transitions.
 - [ ] Re-run API and lifecycle validation against the authoritative simulator
   once its interface and implementation are available.
 
-## 2. Observation mapper — pending contract approval
+## 2. Observation mapper — implemented; simulator validation pending
 
-- [ ] Agree the mapper's module location and ownership. The RL architecture
-  records this as an open structural decision; keep mapping separate from
-  Gymnasium internals.
-- [ ] Define a versioned RL numeric observation schema and deterministic
-  feature ordering from the approved current simulator state.
-- [ ] Include only approved, current policy inputs. Exclude evaluation-only
-  scores, final bills, cumulative rewards, and unapproved future information.
-- [ ] Implement explicit schema/version/value validation; reject missing,
-  unsupported, or invalid state rather than silently filling values.
-- [ ] Define and test normalization/preprocessing. Persist it with the
-  corresponding policy and apply it identically during inference.
-- [ ] Test feature order, shape, dtype, bounds, invalid inputs, and that
-  simulator diagnostics do not become policy observations.
+- [x] Agree the mapper's module location and ownership. The mapper is owned by
+  the RL Agent/training team at
+  [`src/env/observation_mapper.py`](./src/env/observation_mapper.py). It converts
+  the authoritative simulator state into the approved numerical policy
+  observation. `SmartHomeEnv` calls it but does not contain mapping logic.
+- [x] Define a versioned RL numeric observation schema and deterministic
+  feature ordering from the selected current-state fields in
+  [`src/schemas/observation-v1.md`](./src/schemas/observation-v1.md).
+- [x] Include the selected current policy inputs and exclude future occupancy
+  and evaluation-only values from the policy vector.
+- [x] Implement explicit source schema/version/value validation; reject
+  missing, unsupported, or invalid required values rather than filling them.
+- [x] Define and test normalization/preprocessing. The mapper accepts fixed
+  training statistics and applies the same transformation without updating
+  those statistics.
+- [ ] Persist normalization statistics with the corresponding trained policy
+  and verify their use in evaluation and inference.
+- [x] Test feature order, shape, dtype, validation bounds, invalid inputs, and
+  exclusion of future/evaluation fields. The mapper is also tested through the
+  `SmartHomeEnv` observation-builder callback.
 
-**Blocked by:** approved shared state schema, simulator state fields, room IDs,
-units, and policy-visibility rules from Contract alignment.
+**Remaining dependency:** validate the mapper against the finalized shared
+`house-state-v1` contract and authoritative simulator. The RL-owned
+`observation-v1` is defined and implemented, but exact upstream field
+types/optionality and simulator integration remain pending under Contract
+alignment.
 
 ## 3. Action decoder — pending command/action approval
 

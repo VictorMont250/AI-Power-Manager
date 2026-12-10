@@ -25,6 +25,7 @@ RL_Agent/
 ├── src/
 │   ├── schemas/             # Versioned RL observations, actions, and related manifests
 │   ├── env/                 # Gymnasium adapter over the authoritative simulator
+│   │   └── observation_mapper.py # RL-owned state-to-numeric observation mapping
 │   ├── decode/              # Raw model action to public command conversion
 │   ├── baseline/            # Non-PPO policies for comparison
 │   ├── train/               # PPO training and experiment tracking
@@ -69,7 +70,7 @@ When runnable modules are added, invoke them with `python -m` from the
 |---|---|
 | `configs/` | Versioned values for comfort bands, safety limits, setpoints, tariff assumptions, reward weights, normalization, seeds, and training parameters. Validate configuration before use. |
 | `src/schemas/` | RL-owned, versioned observation/action schemas and normalization manifests. Keep the PPO action schema provisional until the related MVP decisions are approved. Public schemas that the backend and frontend share should live in a shared-contract location, not be independently redefined here. |
-| `src/env/` | Gymnasium adapter that translates authoritative simulator states and actions to the RL algorithm interface, and calculates the RL reward from approved simulator outcomes and criteria. Use descriptive names for reward components and weights in code (for example, `discomfort_penalty` and `discomfort_weight`), not abbreviated formula symbols. Keep components separately inspectable. Do not reimplement simulator transitions, schedules, device dynamics, energy use, or safety constraints. Do not include API or persistence logic. |
+| `src/env/` | Gymnasium adapter that translates authoritative simulator states and actions to the RL algorithm interface, and calculates the RL reward from approved simulator outcomes and criteria. `src/env/observation_mapper.py` is the separate mapper owned by the RL Agent/training team. Use descriptive names for reward components and weights in code (for example, `discomfort_penalty` and `discomfort_weight`), not abbreviated formula symbols. Keep components separately inspectable. Do not reimplement simulator transitions, schedules, device dynamics, energy use, or safety constraints. Do not include API or persistence logic. |
 | `src/decode/` | After the PPO action contract is approved, deterministically convert the internal action and current control state into the MVP `policy-decision-v1` shape: complete requested state plus commands for changed controls only. Preserve the raw action and reject or report invalid actions explicitly; do not silently rewrite them. |
 | `src/baseline/` | Simple or rule-based policies used for comparison against learned policies. Keep them independent of the PPO training implementation. |
 | `src/train/` | PPO configuration and training, seed control, MLflow tracking, metrics, and checkpoint creation. |
@@ -80,20 +81,20 @@ When runnable modules are added, invoke them with `python -m` from the
 
 ### Responsibilities not yet represented by a folder
 
-The adopted tree does not currently have dedicated locations for two
-responsibilities that must remain separate:
+The adopted tree does not currently have a dedicated location for inference:
 
-- **Observation builder:** Converts validated application state into the
-  canonical normalized policy observation. It must not be part of the
-  Gymnasium environment. Its module location is still to be agreed.
+- **Observation mapper:** `src/env/observation_mapper.py` is owned by the RL
+  Agent/training team. It converts the authoritative simulator state into the
+  policy's approved numerical observation. The Gymnasium environment calls the
+  mapper but does not contain mapping logic.
 - **Inference runtime:** Loads a released model and its normalization data,
   predicts deterministically, invokes the decoder, and returns commands with
   optional diagnostics. It must not be mixed into training or evaluation. A
   dedicated module location is still to be agreed before inference is
   implemented.
 
-These are documented gaps, not permission to add directories or implement
-inference during the skeleton phase.
+These are documented gaps, not permission to implement the inference runtime
+during the skeleton phase.
 
 ## Dependency direction
 
@@ -195,7 +196,8 @@ The initial values are configurable assumptions, not final system decisions:
 
 - Awake-and-occupied comfort band: 20–23 °C.
 - Sleeping comfort band: 17–20 °C.
-- Setpoints: 16–28 °C in 1 °C increments.
+- Setpoint validation range: 15–30 °C in 0.5 °C increments (temporary,
+  configurable development assumption; not a comfort or safety limit).
 - Reward weights: comfort 1.0, light 0.5, cost 0.3, cycling 0.1, invalid 1.0.
 - Occupancy uses only fixed profiles approved in `MVP_REQUIREMENTS.md`.
   Randomize among profiles or within a profile only where the MVP permits it,

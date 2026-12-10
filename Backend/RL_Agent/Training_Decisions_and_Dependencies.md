@@ -307,6 +307,12 @@ for every decision in MVP section 10.
 
 ## Decisions already resolved by the authoritative MVP
 
+- The observation mapper location and ownership are resolved for the RL Agent:
+  `src/env/observation_mapper.py` belongs to the RL Agent/training team.
+  It converts the authoritative simulator state to the approved numerical
+  policy observation; `SmartHomeEnv` calls the mapper without containing
+  mapping logic.
+
 These are boundaries the RL Agent can rely on; they do not close the open
 details above:
 
