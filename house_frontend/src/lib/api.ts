@@ -1,4 +1,6 @@
 import type { ZodType } from "zod";
+import { RunMetricsSchema } from "@/types/metrics";
+import type { RunMetrics } from "@/types/metrics";
 import { mockRuns } from "@/lib/mock_data";
 import type { Run } from "@/types/run";
 import {
@@ -83,4 +85,8 @@ export function getScenarios(): Promise<ScenarioList> {
 
 export function getPolicies(): Promise<PolicyList> {
   return request("/policies", PolicyListSchema);
+}
+
+export function getRunMetrics(runId: string): Promise<RunMetrics> {
+  return request(`/runs/${encodeURIComponent(runId)}/metrics`, RunMetricsSchema);
 }

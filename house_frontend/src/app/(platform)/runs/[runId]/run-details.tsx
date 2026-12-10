@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { mockRuns } from "@/lib/mock_data";
 import RunPlayer from "@/components/scene/RunPlayer";
+import TrainingProgress from "@/components/runs/training-progress";
+
 
 type Props = {
   params: Promise<{
@@ -34,6 +36,9 @@ export default async function RunDetails({ params }: Props) {
           scenarioId={run.scenarioId}
           policyVersion={run.policyVersion}
         />
+      )}
+      {run.runType === "training" && (
+        <TrainingProgress runId={run.id} stopReason={run.stopReason} />
       )}
     </>
   );
