@@ -51,6 +51,10 @@ send a new inference request for every simulation step.
 | Frontend | Start, pause, resume, or stop a demo session; receive/present session updates and browse run data. Do not call the policy once per simulator step. |
 | Simulator/environment | Own occupancy schedules, state transitions, thermostat behavior, safety constraints, energy use, reward-relevant outcomes, and recorded next state. It must not be reimplemented by the frontend. |
 
+The approved minimum indoor-temperature safety limit is **15 °C** for occupied,
+sleeping, unoccupied, and whole-house-away scenarios. This is a simulator safety
+constraint, not a comfort target or a training reward component.
+
 ## 3. Shared state and observation contract
 
 The teams must agree on one versioned contract and use it in training,
@@ -128,7 +132,39 @@ time step, temperature values, price, currency, and room identifiers are
 examples; confirm them with the teams. Do not send future occupancy schedules
 to the policy unless that information is approved and consistently available
 during training and evaluation. `occupantCount` and `asleep` are not required
-for this MVP; add them only if the team approves their semantics and use.
+as policy-observation fields by default. To calculate lighting need under
+section 5, the simulator must have or derive current room occupancy and
+awake/asleep status. The approved source is the simulator's versioned
+occupancy profiles extended with occupant activity, including awake/asleep
+status. The following initial wake/sleep times are approved and use the
+simulation's configured local time zone:
+
+| Occupancy profile | Wake-up | Sleep begins |
+|---|---:|---:|
+| Working weekday | 07:00 | 23:00 |
+| Weekend | 09:00 | 00:00 |
+| Stay-at-home | 07:00 | 22:00 |
+
+Occupants are awake from wake-up until sleep begins; sleeping continues until
+the next wake-up. These times define activity only, not room occupancy or which
+profile applies on a given date. Whether awake/asleep status is exposed to the
+policy remains **OPEN**.
+
+The following room-occupancy schedules are also approved. Times use the
+simulation's configured local time zone; intervals include their start and
+exclude their end. `Away` means neither modeled room is occupied.
+
+| Time | Working weekday | Weekend | Stay-at-home |
+|---|---|---|---|
+| 00:00–07:00 | Bedroom | Bedroom | Bedroom |
+| 07:00–08:00 | Living room | Bedroom | Living room |
+| 08:00–09:00 | Away | Bedroom | Living room |
+| 09:00–12:00 | Away | Living room | Living room |
+| 12:00–14:00 | Away | Away | Bedroom |
+| 14:00–15:00 | Away | Away | Living room |
+| 15:00–17:00 | Away | Living room | Living room |
+| 17:00–22:00 | Living room | Living room | Living room |
+| 22:00–24:00 | Bedroom | Living room | Bedroom |
 
 ### Observation rules
 
@@ -259,8 +295,12 @@ sufficient.
 Requirements:
 
 - The backend/environment validates room IDs, command types, HVAC modes, and
-  target bounds. Invalid commands are rejected and recorded, never silently
-  coerced.
+  target bounds. If any command in an action is invalid, reject the entire
+  action atomically before stepping the simulator: apply none of its commands,
+  leave simulator state and time unchanged, and record structured validation
+  errors. Do not silently coerce invalid input. No simulator transition or
+  transition reward is produced; any separate invalid-action reward penalty
+  remains **OPEN**.
 - Batched inference returns one independently correlated result per input
   state; commands are never mixed across simulator instances.
 - The simulator applies validated commands and determines actual HVAC
@@ -277,37 +317,57 @@ The training team must preserve a record for every attempt, including failed,
 interrupted, cancelled, and underperforming attempts. A retry creates a new run
 record rather than overwriting an earlier run.
 
+During initial development training, an invalid PPO action or action that
+cannot be decoded and validated must fail the current training attempt
+explicitly. Do not clamp, coerce, substitute a no-op, or continue training.
+Record the raw action and validation error with the failed attempt. Reject it
+before the simulator step, so no simulator transition or transition reward is
+produced. This fail-fast rule is diagnostic behavior; it does not define a
+separate invalid-action reward penalty.
+
 ### Proposed training reward structure
 
 The following is a proposed structure for translating approved training
-criteria into a scalar reward. It does not define or approve the component
-calculations, weights, or normalization:
+criteria into a scalar reward. The normalization reference scales below are
+approved. Component calculations and weights remain open:
 
 ```text
 reward_t = -(
-    discomfort_weight * discomfort_penalty_t
-    + energy_cost_weight * energy_cost_t
-    + lighting_weight * lighting_penalty_t
-    + equipment_switching_weight * equipment_switching_penalty_t
+    discomfort_weight * normalized_discomfort_penalty_t
+    + energy_cost_weight * normalized_energy_cost_t
+    + lighting_weight * normalized_lighting_penalty_t
+    + equipment_switching_weight * normalized_equipment_switching_penalty_t
 )
 ```
 
 - `discomfort_penalty_t`: discomfort at time step `t`, calculated using
-  approved comfort criteria.
+  approved comfort criteria, in °C·h. Approved scale: **2 °C·h**.
 - `energy_cost_t`: energy cost at time step `t`, using approved energy and
-  electricity-price units.
+  electricity-price units. Approved scale: **1 CAD**.
 - `lighting_penalty_t`: lighting-related penalty at time step `t`, as defined
-  by the approved training criteria.
+  by the approved training criteria. Lighting is needed when a room is
+  occupied and its occupants are awake, according to the approved activity
+  schedule in section 3. The API prototype's per-room `light_hours` schedules
+  do not define this need. The penalty calculation and its units remain
+  **OPEN**. Approved scale: **1 room-hour**.
 - `equipment_switching_penalty_t`: equipment switching penalty at time step
-  `t`, as defined by the approved training criteria.
+  `t`, as defined by the approved training criteria, measured in starts.
+  Approved scale: **2 starts**.
+- Each normalized component is its raw component divided by the corresponding
+  approved scale above, producing dimensionless values. Do not clip normalized
+  component values in the initial reward version. Component calculations and
+  reward version remain **OPEN** until approved in section 10.
 - The corresponding weights control each component's contribution to the
-  reward and must be approved before baseline training.
+  reward. The approved initial weights are: discomfort **1.0**, energy cost
+  **0.3**, lighting **0.5**, and equipment switching **0.1**. A legacy
+  invalid-action weight of 1.0 is not part of this MVP reward formula.
 
 When implementing the function, use descriptive variable names corresponding
 to these full component names; do not use abbreviated formula symbols as code
 variable names. Keep the component values separately inspectable in training
-diagnostics. The component definitions, weights, normalization, and reward
-version remain **OPEN** until approved in section 10.
+diagnostics. The component definitions and reward version remain **OPEN** until
+approved in section 10. The initial weights, normalization scales, division by
+those scales, and no-clipping behavior are approved.
 
 ### Minimum training run record
 
@@ -347,7 +407,8 @@ Training metrics and evaluation metrics must be clearly distinguished.
 - Keep training reward separate from reported evaluation metrics, such as
   energy, cost, comfort, and HVAC starts.
 - Evaluation horizon, metric definitions, scoring version, comfort limits,
-  safety limits, and held-out seed set are **OPEN** until approved.
+  safety limits other than the approved 15 °C minimum, and held-out seed set
+  are **OPEN** until approved.
 
 For rapid development, short reproducible runs may be used for the first
 vertical slice. If the team approves a full-year evaluation, the artifact
@@ -430,7 +491,9 @@ The MVP is accepted when:
 
 1. A batch of versioned observations passes through the released policy and
    produces one schema-valid, correctly correlated command response per state.
-2. Invalid or out-of-range commands are rejected and recorded.
+2. Invalid or out-of-range commands cause the entire action to be rejected
+   atomically and recorded; no commands are applied and simulator state/time
+   do not advance.
 3. The shared simulator applies valid commands and returns the next state;
    the policy cannot directly mutate physical state or evaluation outputs.
 4. Training attempts, including failures, are discoverable with their
@@ -449,18 +512,25 @@ The MVP is accepted when:
 
 Numeric success thresholds for comfort, savings, and safety behavior must be
 approved before they are used as pass/fail criteria; the system must not invent
-those thresholds.
+those thresholds. The approved 15 °C minimum is a simulator safety constraint,
+not by itself a performance target or an evaluation success threshold.
 
 ## 10. Decisions required before baseline training
 
 1. Canonical room IDs, observation/action/command schemas, units, and versions.
 2. Simulation time step and authoritative simulator ownership/interface.
 3. HVAC target range, increments, action encoding, and command update semantics.
-4. Occupancy profiles, observation visibility of planned arrivals/departures,
-   and scenario/version ownership.
-5. Occupied, sleeping, unoccupied, and whole-house-away comfort/safety limits.
-6. Component definitions, weights, normalization, and reward version for the
-   proposed training reward structure in section 5.
+4. Profile assignment/version ownership, observation visibility of planned
+   arrivals/departures and awake/asleep status, and seeded profile variation.
+   Extending simulator-owned profiles with occupant activity, the wake/sleep
+   times, and the room-occupancy schedules in section 3 are approved.
+5. Comfort bands and any safety limits other than the approved 15 °C minimum
+   indoor temperature across occupied, sleeping, unoccupied, and
+   whole-house-away scenarios.
+6. Component calculations (including the lighting penalty) and reward version
+   for the proposed training reward structure in section 5. The lighting-need
+   condition is approved. The normalization scales, division by those scales,
+   initial weights, and no-clipping behavior are also approved.
 7. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
 
 ## 11. Suggested delivery sequence

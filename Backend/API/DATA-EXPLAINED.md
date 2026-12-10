@@ -29,11 +29,16 @@ evaluation.
 
 ## 3. Occupancy scenarios (why energy changes when nobody is home)
 
+These describe legacy API behavior, not the approved training profiles in
+`MVP_REQUIREMENTS.md` section 3.
+
 - `routine` — weekdays: everyone out 09:00–17:00. Empty rooms get a
   **−2 °C setback** (heated less); lights only turn on in occupied rooms.
 - `home` — someone is home all day, normal heating everywhere.
 - `travel` — the house is empty for the whole day. Heating is held at the
-  **15 °C freeze-protection floor** — just enough to keep pipes safe.
+  **15 °C prototype setpoint**, matching the approved minimum numerically.
+  This does not guarantee actual indoor temperature stays at or above 15 °C
+  and must not be treated as safety enforcement.
 
 ## 4. The dataset (`dataset.csv`) — column by column
 

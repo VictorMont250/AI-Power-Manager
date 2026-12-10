@@ -198,18 +198,27 @@ The initial values are configurable assumptions, not final system decisions:
 - Sleeping comfort band: 17–20 °C.
 - Setpoint validation range: 15–30 °C in 0.5 °C increments (temporary,
   configurable development assumption; not a comfort or safety limit).
-- Reward weights: comfort 1.0, light 0.5, cost 0.3, cycling 0.1, invalid 1.0.
+- Approved initial reward weights: discomfort 1.0, energy cost 0.3, lighting
+  0.5, and equipment switching 0.1. The legacy invalid-action weight of 1.0
+  is not part of the current MVP formula.
+- Approved reward normalization scales: discomfort 2 °C·h, energy cost 1 CAD,
+  lighting 1 room-hour, and equipment switching 2 starts. Component
+  definitions remain open. No clipping is approved for the initial reward
+  version.
 - Occupancy uses only fixed profiles approved in `MVP_REQUIREMENTS.md`.
   Randomize among profiles or within a profile only where the MVP permits it,
   using seeded randomness. Do not invent occupancy behavior; profile
   definitions and permitted variation remain subject to MVP approval.
 - Upcoming occupancy is excluded from the initial observation.
 - Electricity prices use CAD/kWh.
-- Absolute safety temperature limits are separate from comfort bands.
+- The approved minimum indoor-temperature safety limit is 15 °C for every
+  occupancy scenario; it is separate from comfort bands. The API prototype
+  uses a 15 °C away setpoint but does not guarantee this minimum for actual
+  indoor temperatures.
 - Action masking is deferred until dynamically invalid actions are assessed.
 
-Tariff schedule, schedule-generation details, exact safety limits, final schema
-versions, and inference diagnostics remain subject to team agreement.
+Tariff schedule, schedule-generation details, additional safety limits, final
+schema versions, and inference diagnostics remain subject to team agreement.
 
 ## Libraries
 

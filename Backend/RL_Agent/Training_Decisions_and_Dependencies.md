@@ -141,7 +141,7 @@ release metadata.
 
 ### 4. Action constraints and command semantics
 
-**Assessment: Partial; the allowed control boundary is clear, but the
+**Assessment: Partial; atomic invalid-action handling is defined, but the
 action/command contract is not approved in full.**
 
 **What the documents define:** `MVP_REQUIREMENTS.md` section 4 resolves that
@@ -151,8 +151,10 @@ set physical state or evaluation outputs. The proposed
 changed-controls-only `commands`, with an empty list meaning no changes.
 However, the MVP explicitly says this convention still requires team
 approval and a decision on idempotency and duplicate/conflicting commands.
-The exact action encoding, HVAC target range, and increments are open in
-sections 4 and 10.
+It now also specifies that any invalid command rejects the complete action:
+none of its commands apply and simulator state/time do not advance. The exact
+action encoding, HVAC target range, and increments are open in sections 4 and
+10.
 
 The [API README, “Commands example”](../API/README.md#commands-example-35)
 supports `set_light` and `set_hvac`, lists `off | heat | cool | auto`, and
@@ -182,13 +184,14 @@ deployable commands. Keep the PPO action space provisional until resolved.
 
 ### 5. Occupancy profiles
 
-**Assessment: Partial; candidate profiles exist, but the MVP-approved profile
-definitions and visibility rules are missing.**
+**Assessment: Partial; initial wake/sleep and room-occupancy schedules are
+approved. Profile assignment, versioning, seeded variation, and visibility
+rules remain open.**
 
 **What the documents define:** MVP section 2 assigns occupancy schedules to
 the Simulator/environment. Section 3 prohibits future occupancy information
 unless approved and consistently available. Section 10, decision 4 leaves
-profiles, visibility, and version ownership open.
+profile assignment/versioning, seeded variation, and policy visibility open.
 
 [evaluation/canonical_scenarios.md, “Occupancy profiles”](../../evaluation/canonical_scenarios.md#canonical-evaluation-scenarios)
 lists `routine`, `home`, and `travel` based on the data API, but those are not
@@ -198,15 +201,23 @@ defined or approved in the MVP. Its `routine` schedule (wake 06:30, away
 describes weekday absence from 09:00–17:00. Neither should be treated as the
 authoritative training profile without approval.
 
+The approved wake/sleep times are Working weekday (07:00–23:00), Weekend
+(09:00–00:00), and Stay-at-home (07:00–22:00), in the simulation's configured
+local time zone. MVP section 3 also provides approved room-occupancy schedules
+for those profiles. Profile assignment/versioning, seeded variation, and
+policy visibility still require approval. The existing API `routine`, `home`,
+and `travel` schedules remain prototype behavior and are not the approved
+training schedules.
+
 **Responsible:** Simulator/environment team owns schedules. Backend and the
 project team must agree what occupancy information is exposed to the policy.
 No individual decision-maker is named.
 
-**Question to unblock:** “Which versioned occupancy profiles and exact
-room-level schedules are approved for training? May training sample among
-those profiles or vary schedules within a profile, and if so, what variation
-is permitted? Which current occupancy fields may the policy observe, and may
-it observe planned arrivals/departures?”
+**Question to unblock:** “How are the approved profiles assigned and
+versioned? May training sample among those profiles or vary schedules within
+a profile, and if so, what variation is permitted? Which current
+occupancy/activity fields may the policy observe, and may it observe planned
+arrivals/departures?”
 
 **RL dependency:** Blocks scenario reset/sampling, reproducible episode
 generation, occupancy-related observation fields, and meaningful training
@@ -214,30 +225,35 @@ coverage.
 
 ### 6. Comfort and safety limits
 
-**Assessment: Partial; the priority is stated, but numeric comfort and safety
-requirements are not approved.**
+**Assessment: Partial; the 15 °C minimum indoor-temperature safety limit is
+approved, but comfort bands, other safety requirements, and simulator
+enforcement details remain open.**
 
 **What the documents define:** MVP section 10, decision 5 leaves occupied,
-sleeping, unoccupied, and whole-house-away comfort/safety limits open.
+sleeping, unoccupied, and whole-house-away comfort/safety limits open except
+for the approved 15 °C minimum indoor temperature, which applies to all four
+scenarios.
 MVP sections 2 and 4 assign physical safety and state enforcement to the
 Simulator/environment and prohibit the policy from directly setting physical
 state.
 
-The [API README, “Alignment with the team spec”](../API/README.md#alignment-with-the-team-spec-smart-house-team-scope-delivery-plan-v11)
-reports a 20–23 °C comfort band and a 15 °C travel freeze-protection floor.
-The [evaluation README, “Settings used in these files”](../../evaluation/README.md#settings-used-in-these-files)
-proposes 20–23 °C awake and 17–20 °C sleeping. These are implementation or
-evaluation assumptions explicitly pending approval; they do not resolve MVP
-decision 5.
+The API prototype uses a 15 °C away setpoint, matching the approved minimum
+numerically, and a 2 °C unoccupied-room setback. It does not guarantee that
+actual indoor temperatures stay at or above 15 °C in all scenarios, so it must
+not be treated as enforcement of the authoritative simulator contract. The [evaluation README,
+“Settings used in these files”](../../evaluation/README.md#settings-used-in-these-files)
+proposes 20–23 °C awake and 17–20 °C sleeping; those comfort assumptions remain
+unapproved and do not override the 15 °C safety minimum.
 
 **Responsible:** Project team approves comfort/safety criteria; the
 Simulator/environment team defines and enforces them in the authoritative
 simulator. Training implements no independent safety limits.
 
 **Question to unblock:** “What comfort bands apply to occupied-awake,
-occupied-asleep, unoccupied-room, and whole-house-away states? What absolute
-temperature/device safety limits apply, and how must the simulator enforce
-them? Which conditions count as discomfort for reward calculation?”
+occupied-asleep, unoccupied-room, and whole-house-away states? What additional
+absolute temperature/device safety limits apply, and how must the simulator
+enforce the approved 15 °C minimum and other approved limits? Which conditions
+count as discomfort for reward calculation?”
 
 **RL dependency:** Blocks approved discomfort penalties, safety/action
 validation tests, and training against the same physical constraints used by
@@ -246,22 +262,28 @@ evaluation and demo.
 ### 7. Training reward
 
 **Assessment: Partial; a proposed structure exists, but no executable reward
-definition is approved.**
+definition is approved. The lighting-need condition and awake/asleep states
+are approved, but the activity schedule and penalty calculation remain open.**
 
-**What the documents define:** MVP section 5 now gives a proposed weighted
+**What the documents define:** MVP section 5 gives a proposed weighted
 structure for discomfort, energy cost, lighting, and equipment switching.
-It explicitly leaves component calculations, weights, normalization, and
-reward version open. MVP section 2 assigns reward-relevant outcomes to the
-Simulator/environment; section 10, decision 6 requires the remaining reward
-decisions before baseline training.
+Normalization scales are approved: discomfort 2 °C·h, energy cost 1 CAD,
+lighting 1 room-hour, and equipment switching 2 starts; each normalized
+component is divided by its scale. Initial weights are approved: discomfort
+1.0, energy cost 0.3, lighting 0.5, and equipment switching 0.1. Component
+calculations, the awake/asleep schedule for lighting need, and reward version
+remain open. Lighting is needed when a room is occupied and its occupants are
+awake. Clipping normalized components is not allowed in the initial reward
+version. The API has per-room `light_hours` schedules, but these are prototype
+behavior and do not define the approved lighting-need criteria.
+MVP section 2 assigns reward-relevant outcomes to the Simulator/environment;
+section 10, decision 6 requires the reward decisions before baseline training.
 
 The [RL Agent guidance, “Physics and Reward Function Rules”](AGENTS.md#8-physics-and-reward-function-rules)
-requires descriptive code names and approved criteria; it does not approve
-values. The [evaluation README, “Open issues”](../../evaluation/README.md#open-issues-evaluation-is-tracking)
-and [evaluation required-data contract](../../evaluation/required_data.md#policy-decisions-what-the-policy-returns-mvp-section-4)
-mention preliminary weights and an invalid-command penalty of 1.0. These
-remain evaluation/API working assumptions, not MVP-approved reward
-requirements; the invalid-action term is not in the MVP's proposed formula.
+requires descriptive code names and approved criteria. The initial weights
+and normalization scales above are approved. A legacy invalid-command penalty
+of 1.0 is not included in the MVP formula, and invalid-action reward treatment
+remains open.
 
 **Responsible:** Project team approves the criteria and trade-offs.
 Simulator/environment provides the authoritative outcomes and units.
@@ -269,10 +291,9 @@ Training implements and logs the approved reward; it does not unilaterally
 choose the physical criteria or weights. No individual approver is named.
 
 **Question to unblock:** “For each proposed component, what exact per-step
-calculation, units, and aggregation are approved? What weights and
-normalization should be used? Should invalid policy actions or rejected
-commands contribute a reward penalty, and if so, how? What reward version
-should identify this approved definition?”
+calculation, units, and aggregation are approved? Should invalid policy
+actions or rejected commands contribute a reward penalty, and if so, how? What
+reward version should identify this approved definition?”
 
 **RL dependency:** Blocks the reward function, component diagnostics, reward
 configuration, and any baseline training whose behavior is meant to represent

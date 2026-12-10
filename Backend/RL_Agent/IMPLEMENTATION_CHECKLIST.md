@@ -43,16 +43,20 @@ reimplement its physical transitions.
   Simulator/environment: confirm allowed lighting/HVAC controls, mode rules,
   setpoint range/increment, complete desired-state versus changed-command
   semantics, and handling of duplicate/conflicting commands.
-- [ ] **Approve occupancy and policy visibility.** Simulator/environment,
-  Backend, and project decision-makers: publish versioned occupancy profiles
-  and schedules; confirm any seeded variation and whether planned occupancy is
-  excluded from policy inputs.
+- [ ] **Implement occupancy profiles and finalize policy visibility.**
+  Simulator/environment and Backend: implement the approved room-occupancy
+  and wake/sleep schedules in versioned profiles. Define profile assignment,
+  any seeded variation, and whether activity/planned occupancy is excluded
+  from policy inputs.
 - [ ] **Approve comfort and safety criteria.** Project decision-makers and
   Simulator/environment: specify applicable comfort bands and absolute safety
   limits; the simulator implements and enforces physical safety constraints.
 - [ ] **Approve reward criteria.** Project decision-makers, informed by
-  Simulator/environment outcomes: define component calculations, weights,
-  normalization, invalid-action treatment, and a reward version.
+  Simulator/environment outcomes: define component calculations,
+  invalid-action treatment, and a reward version. The normalization scales,
+  division by those scales, initial weights, and no-clipping behavior are
+  approved: discomfort 1.0, energy cost 0.3, lighting 0.5, and equipment
+  switching 0.1.
 - [ ] **Resolve development-training permission.** Evaluation and project
   decision-makers: clarify whether an explicitly development-only PPO run may
   precede final evaluation decisions, and how it is separated from formal
@@ -113,24 +117,16 @@ alignment.
   [`src/decode/action_decoder.py`](./src/decode/action_decoder.py).
 - [x] Ensure decoded commands control lighting/HVAC only; preserve the raw
   action; reject invalid actions explicitly; do not silently clamp or coerce.
-- [x] Produce the complete internal requested control state and changed-only
-  commands; represent an HVAC-off target internally as `None` and omit
-  `targetC` from its command.
-- [x] Test both rooms, mappings, setpoint boundaries, invalid actions, no-ops,
-  and that only one command is emitted per changed control.
-- [x] Wire the decoder and observation mapper into an opt-in `SmartHomeEnv`
-  using the replaceable mock interface and explicit `MultiDiscrete` action
-  space; test action trace, observations, reward separation, and episode
-  truncation.
-- [ ] Confirm the public off-target representation and command requiredness,
-  and align duplicate/conflicting-command handling with Backend owners.
+- [ ] During initial development training, fail the attempt explicitly for an
+  invalid PPO action or failed decode/validation; verify the simulator does not
+  step and the raw action/error are recorded.
+- [ ] Produce the complete requested control state and only changed-control
+  commands if that proposed convention is approved.
+- [ ] Test every room/control, valid boundaries, invalid values, no-op
+  commands, and duplicate/conflicting command behavior.
 
-**Remaining dependency:** public decision/command approval, HVAC target
-requiredness and public off-mode representation, duplicate/conflict and
-idempotency rules, and confirmation of the authoritative simulator boundary.
-The decoder is wired through an explicitly configured development environment
-and mock; the default environment remains a placeholder, and the integration
-has not been validated against the authoritative simulator.
+**Blocked by:** approved action encoding, command schema, HVAC constraints,
+setpoint range/increment, and command-update semantics.
 
 ## 4. Reward implementation — pending reward approval
 
@@ -143,7 +139,7 @@ has not been validated against the authoritative simulator.
   invalid-action treatment.
 
 **Blocked by:** approved comfort/safety criteria, reward-relevant simulator
-outcomes, component definitions, weights, normalization, and reward version.
+outcomes, component definitions, and reward version.
 
 ## 5. Authoritative simulator integration and environment validation
 

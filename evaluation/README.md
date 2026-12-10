@@ -104,8 +104,13 @@ team decides:
   The manifest records `price_visible_to_agent` for each run.
 - **Comfort limits** (decision #5) and **evaluation horizon, scoring
   version, held-out seeds** (decision #7) are open until the team agrees.
-- The reward weights (comfort 1.0, light 0.5, cost 0.3, cycling 0.1,
-  invalid 1.0) are preliminary.
+- Approved initial reward weights are discomfort 1.0, energy cost 0.3,
+  lighting 0.5, and equipment switching 0.1. The legacy invalid-action weight
+  of 1.0 is not part of the MVP reward formula.
+- Reward normalization scales (discomfort 2 °C·h, energy cost 1 CAD,
+  lighting 1 room-hour, equipment switching 2 starts) are approved; component
+  definitions remain open. Normalized components are not clipped in the
+  initial reward version.
 
 ## Workflow
 
