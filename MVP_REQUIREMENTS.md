@@ -51,6 +51,10 @@ send a new inference request for every simulation step.
 | Frontend | Start, pause, resume, or stop a demo session; receive/present session updates and browse run data. Do not call the policy once per simulator step. |
 | Simulator/environment | Own occupancy schedules, state transitions, thermostat behavior, safety constraints, energy use, reward-relevant outcomes, and recorded next state. It must not be reimplemented by the frontend. |
 
+The approved minimum indoor-temperature safety limit is **15 °C** for occupied,
+sleeping, unoccupied, and whole-house-away scenarios. This is a simulator safety
+constraint, not a comfort target or a training reward component.
+
 ## 3. Shared state and observation contract
 
 The teams must agree on one versioned contract and use it in training,
@@ -259,8 +263,12 @@ sufficient.
 Requirements:
 
 - The backend/environment validates room IDs, command types, HVAC modes, and
-  target bounds. Invalid commands are rejected and recorded, never silently
-  coerced.
+  target bounds. If any command in an action is invalid, reject the entire
+  action atomically before stepping the simulator: apply none of its commands,
+  leave simulator state and time unchanged, and record structured validation
+  errors. Do not silently coerce invalid input. No simulator transition or
+  transition reward is produced; any separate invalid-action reward penalty
+  remains **OPEN**.
 - Batched inference returns one independently correlated result per input
   state; commands are never mixed across simulator instances.
 - The simulator applies validated commands and determines actual HVAC
@@ -277,10 +285,18 @@ The training team must preserve a record for every attempt, including failed,
 interrupted, cancelled, and underperforming attempts. A retry creates a new run
 record rather than overwriting an earlier run.
 
+During initial development training, an invalid PPO action or action that
+cannot be decoded and validated must fail the current training attempt
+explicitly. Do not clamp, coerce, substitute a no-op, or continue training.
+Record the raw action and validation error with the failed attempt. Reject it
+before the simulator step, so no simulator transition or transition reward is
+produced. This fail-fast rule is diagnostic behavior; it does not define a
+separate invalid-action reward penalty.
+
 ### Proposed training reward structure
 
 The following is a proposed structure for translating approved training
-criteria into a scalar reward. It does not define or approve the component
+criteria into a scalar reward. It does not define or approve component
 calculations, weights, or normalization:
 
 ```text
@@ -297,7 +313,11 @@ reward_t = -(
 - `energy_cost_t`: energy cost at time step `t`, using approved energy and
   electricity-price units.
 - `lighting_penalty_t`: lighting-related penalty at time step `t`, as defined
-  by the approved training criteria.
+  by the approved training criteria. The API prototype has per-room
+  `light_hours` schedules, but those schedules do not define when lighting is
+  needed for training. The need criteria, including whether to use a daytime
+  interval or the API schedules as a proxy, remain **OPEN**. The penalty
+  calculation, units, weights, and normalization also remain open.
 - `equipment_switching_penalty_t`: equipment switching penalty at time step
   `t`, as defined by the approved training criteria.
 - The corresponding weights control each component's contribution to the
@@ -347,7 +367,8 @@ Training metrics and evaluation metrics must be clearly distinguished.
 - Keep training reward separate from reported evaluation metrics, such as
   energy, cost, comfort, and HVAC starts.
 - Evaluation horizon, metric definitions, scoring version, comfort limits,
-  safety limits, and held-out seed set are **OPEN** until approved.
+  safety limits other than the approved 15 °C minimum, and held-out seed set
+  are **OPEN** until approved.
 
 For rapid development, short reproducible runs may be used for the first
 vertical slice. If the team approves a full-year evaluation, the artifact
@@ -430,7 +451,9 @@ The MVP is accepted when:
 
 1. A batch of versioned observations passes through the released policy and
    produces one schema-valid, correctly correlated command response per state.
-2. Invalid or out-of-range commands are rejected and recorded.
+2. Invalid or out-of-range commands cause the entire action to be rejected
+   atomically and recorded; no commands are applied and simulator state/time
+   do not advance.
 3. The shared simulator applies valid commands and returns the next state;
    the policy cannot directly mutate physical state or evaluation outputs.
 4. Training attempts, including failures, are discoverable with their
@@ -449,7 +472,8 @@ The MVP is accepted when:
 
 Numeric success thresholds for comfort, savings, and safety behavior must be
 approved before they are used as pass/fail criteria; the system must not invent
-those thresholds.
+those thresholds. The approved 15 °C minimum is a simulator safety constraint,
+not by itself a performance target or an evaluation success threshold.
 
 ## 10. Decisions required before baseline training
 
@@ -458,8 +482,11 @@ those thresholds.
 3. HVAC target range, increments, action encoding, and command update semantics.
 4. Occupancy profiles, observation visibility of planned arrivals/departures,
    and scenario/version ownership.
-5. Occupied, sleeping, unoccupied, and whole-house-away comfort/safety limits.
-6. Component definitions, weights, normalization, and reward version for the
+5. Comfort bands and any safety limits other than the approved 15 °C minimum
+   indoor temperature across occupied, sleeping, unoccupied, and
+   whole-house-away scenarios.
+6. Component calculations (including the lighting-need definition and
+   lighting penalty), weights, normalization, and reward version for the
    proposed training reward structure in section 5.
 7. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
 

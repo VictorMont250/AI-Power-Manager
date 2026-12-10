@@ -137,10 +137,11 @@ SCENARIOS = {
     "home": {"name": "Weekend / home day",
              "description": "Someone home all day; living room occupied daytime, bedroom overnight."},
     "travel": {"name": "Extended travel (whole-house absence)",
-               "description": "Nobody home all day; away-mode safety envelope applies "
-                              "(freeze protection, heating held at 15 C)."},
+               "description": "Nobody home all day; prototype away setpoint applies "
+                              "(heating target held at 15 C; this is not a guaranteed "
+                              "minimum indoor temperature)."},
 }
-AWAY_HEAT_C = 15.0     # freeze-protection floor while away (Appendix D away envelope)
+AWAY_HEAT_C = 15.0     # prototype away setpoint; not a guaranteed indoor-temperature floor
 UNOCC_SETBACK_C = 2.0  # setback for a room that is empty while someone is home
 
 def occupancy_at(scenario, dt):

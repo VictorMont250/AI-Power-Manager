@@ -160,6 +160,7 @@ def test_sampled_and_invalid_actions() -> None:
 
     with pytest.raises(ValueError, match="outside the temporary Gymnasium action"):
         env.step(1)
+    assert simulator.step_calls == [sampled_action]
 
 
 def test_observation_shape_dtype_finiteness_and_bounds() -> None:

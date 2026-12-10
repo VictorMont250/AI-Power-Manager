@@ -26,7 +26,8 @@ Parameters you can change:
 - `plan` — `standard` (flat 19.128 ¢/kWh), `tou` (Time-of-Use, expensive
   winter peak), `tod` (Time-of-Day, cheap overnight)
 - `scenario` — `routine` (out 9–5 on weekdays), `home` (home all day),
-  `travel` (away, heating held at 15 °C freeze protection)
+  `travel` (away; prototype target is 15 °C, matching the approved minimum
+  numerically but not guaranteeing an indoor-temperature floor)
 - `date` — any date, format `YYYY-MM-DD`
 
 Just paste a URL into your browser to see the JSON.

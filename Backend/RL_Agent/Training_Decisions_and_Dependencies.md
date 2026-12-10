@@ -135,7 +135,7 @@ release metadata.
 
 ### 4. Action constraints and command semantics
 
-**Assessment: Partial; the allowed control boundary is clear, but the
+**Assessment: Partial; atomic invalid-action handling is defined, but the
 action/command contract is not approved in full.**
 
 **What the documents define:** `MVP_REQUIREMENTS.md` section 4 resolves that
@@ -145,8 +145,10 @@ set physical state or evaluation outputs. The proposed
 changed-controls-only `commands`, with an empty list meaning no changes.
 However, the MVP explicitly says this convention still requires team
 approval and a decision on idempotency and duplicate/conflicting commands.
-The exact action encoding, HVAC target range, and increments are open in
-sections 4 and 10.
+It now also specifies that any invalid command rejects the complete action:
+none of its commands apply and simulator state/time do not advance. The exact
+action encoding, HVAC target range, and increments are open in sections 4 and
+10.
 
 The [API README, “Commands example”](../API/README.md#commands-example-35)
 supports `set_light` and `set_hvac`, lists `off | heat | cool | auto`, and
@@ -208,30 +210,35 @@ coverage.
 
 ### 6. Comfort and safety limits
 
-**Assessment: Partial; the priority is stated, but numeric comfort and safety
-requirements are not approved.**
+**Assessment: Partial; the 15 °C minimum indoor-temperature safety limit is
+approved, but comfort bands, other safety requirements, and simulator
+enforcement details remain open.**
 
 **What the documents define:** MVP section 10, decision 5 leaves occupied,
-sleeping, unoccupied, and whole-house-away comfort/safety limits open.
+sleeping, unoccupied, and whole-house-away comfort/safety limits open except
+for the approved 15 °C minimum indoor temperature, which applies to all four
+scenarios.
 MVP sections 2 and 4 assign physical safety and state enforcement to the
 Simulator/environment and prohibit the policy from directly setting physical
 state.
 
-The [API README, “Alignment with the team spec”](../API/README.md#alignment-with-the-team-spec-smart-house-team-scope-delivery-plan-v11)
-reports a 20–23 °C comfort band and a 15 °C travel freeze-protection floor.
-The [evaluation README, “Settings used in these files”](../../evaluation/README.md#settings-used-in-these-files)
-proposes 20–23 °C awake and 17–20 °C sleeping. These are implementation or
-evaluation assumptions explicitly pending approval; they do not resolve MVP
-decision 5.
+The API prototype uses a 15 °C away setpoint, matching the approved minimum
+numerically, and a 2 °C unoccupied-room setback. It does not guarantee that
+actual indoor temperatures stay at or above 15 °C in all scenarios, so it must
+not be treated as enforcement of the authoritative simulator contract. The [evaluation README,
+“Settings used in these files”](../../evaluation/README.md#settings-used-in-these-files)
+proposes 20–23 °C awake and 17–20 °C sleeping; those comfort assumptions remain
+unapproved and do not override the 15 °C safety minimum.
 
 **Responsible:** Project team approves comfort/safety criteria; the
 Simulator/environment team defines and enforces them in the authoritative
 simulator. Training implements no independent safety limits.
 
 **Question to unblock:** “What comfort bands apply to occupied-awake,
-occupied-asleep, unoccupied-room, and whole-house-away states? What absolute
-temperature/device safety limits apply, and how must the simulator enforce
-them? Which conditions count as discomfort for reward calculation?”
+occupied-asleep, unoccupied-room, and whole-house-away states? What additional
+absolute temperature/device safety limits apply, and how must the simulator
+enforce the approved 15 °C minimum and other approved limits? Which conditions
+count as discomfort for reward calculation?”
 
 **RL dependency:** Blocks approved discomfort penalties, safety/action
 validation tests, and training against the same physical constraints used by
@@ -240,14 +247,15 @@ evaluation and demo.
 ### 7. Training reward
 
 **Assessment: Partial; a proposed structure exists, but no executable reward
-definition is approved.**
+definition or lighting-need condition is approved.**
 
 **What the documents define:** MVP section 5 now gives a proposed weighted
-structure for discomfort, energy cost, lighting, and equipment switching.
-It explicitly leaves component calculations, weights, normalization, and
-reward version open. MVP section 2 assigns reward-relevant outcomes to the
-Simulator/environment; section 10, decision 6 requires the remaining reward
-decisions before baseline training.
+structure for discomfort, energy cost, lighting, and equipment switching, but
+leaves component calculations, lighting need, weights, normalization, and
+reward version open. The API has per-room `light_hours` schedules, but these
+are prototype behavior and do not define the approved lighting-need criteria.
+MVP section 2 assigns reward-relevant outcomes to the Simulator/environment;
+section 10, decision 6 requires the reward decisions before baseline training.
 
 The [RL Agent guidance, “Physics and Reward Function Rules”](AGENTS.md#8-physics-and-reward-function-rules)
 requires descriptive code names and approved criteria; it does not approve

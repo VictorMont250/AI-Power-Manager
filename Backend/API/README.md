@@ -22,7 +22,9 @@ is the data / environment platform component).
   side-by-side with the physics model for comparison.
 - **Occupancy simulation (v2.0)** — three occupancy scenarios
   (`routine` / `home` / `travel`), per-room setback when a room is empty, and a
-  15 °C freeze-protection floor when the whole house is away.
+  prototype 15 °C away setpoint. This matches the approved 15 °C MVP safety
+  minimum numerically, but does not guarantee that actual indoor temperatures
+  stay above the minimum in every occupancy scenario.
 - **Environment contract** — versioned observation schema (`obs-v1`), typed
   command validation (`set_light` / `set_hvac`), hourly playback frames with
   indoor-temperature dynamics and thermostat deadband, and a full-year
@@ -120,7 +122,9 @@ Commands are strictly typed: `set_light` (`room`, boolean `on`) and
 `set_hvac` (`room`, `mode` ∈ `off|heat|cool|auto`, optional `targetC` within
 16–28 °C). Unknown rooms, modes, or out-of-range targets are **rejected**
 with a structured 400 error — never silently coerced — and every decision
-(accepted or rejected) is recorded in the decision log.
+(accepted or rejected) is recorded in the decision log. If any command is
+invalid, the whole command list is rejected before simulation; none are applied
+and no simulator step is produced.
 
 ## Machine learning
 
@@ -150,8 +154,10 @@ This API implements the data/environment contract of the team document:
 - **§1 / §3.5 — two rooms**: `living` and `bedroom` only.
 - **Appendix D — occupancy**: occupancy is environment state, not a policy
   action. Scenarios: weekday routine with 09:00–17:00 workday absence,
-  home-all-day, and extended travel. Empty rooms get a −2 °C setback; a fully
-  empty house holds heating at the 15 °C freeze-protection floor; lights turn
+  home-all-day, and extended travel. The prototype applies a −2 °C setback to
+  empty rooms and uses a 15 °C away setpoint. The 15 °C value matches the
+  approved minimum numerically, but the prototype does not guarantee that
+  actual indoor temperatures stay above it across all scenarios. Lights turn
   on only in occupied rooms.
 - **§3.2 — observation schema `obs-v1`**: context (hour, day of year, season,
   outdoor temp), price, per-room state, occupancy. Comfort score and cost are

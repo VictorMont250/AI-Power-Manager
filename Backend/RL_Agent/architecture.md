@@ -205,11 +205,14 @@ The initial values are configurable assumptions, not final system decisions:
   definitions and permitted variation remain subject to MVP approval.
 - Upcoming occupancy is excluded from the initial observation.
 - Electricity prices use CAD/kWh.
-- Absolute safety temperature limits are separate from comfort bands.
+- The approved minimum indoor-temperature safety limit is 15 °C for every
+  occupancy scenario; it is separate from comfort bands. The API prototype
+  uses a 15 °C away setpoint but does not guarantee this minimum for actual
+  indoor temperatures.
 - Action masking is deferred until dynamically invalid actions are assessed.
 
-Tariff schedule, schedule-generation details, exact safety limits, final schema
-versions, and inference diagnostics remain subject to team agreement.
+Tariff schedule, schedule-generation details, additional safety limits, final
+schema versions, and inference diagnostics remain subject to team agreement.
 
 ## Libraries
 

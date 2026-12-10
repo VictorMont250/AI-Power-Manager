@@ -105,6 +105,9 @@ alignment.
   controls to the approved `policy-decision-v1` semantics.
 - [ ] Ensure policy commands control lighting/HVAC only; preserve the raw
   action; reject invalid actions explicitly; do not silently clamp or coerce.
+- [ ] During initial development training, fail the attempt explicitly for an
+  invalid PPO action or failed decode/validation; verify the simulator does not
+  step and the raw action/error are recorded.
 - [ ] Produce the complete requested control state and only changed-control
   commands if that proposed convention is approved.
 - [ ] Test every room/control, valid boundaries, invalid values, no-op
