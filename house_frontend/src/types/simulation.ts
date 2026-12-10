@@ -170,3 +170,12 @@ export const StepsBatchSchema = z.object({
   done: z.boolean(),
 });
 export type StepsBatch = z.infer<typeof StepsBatchSchema>;
+
+/* ---------- scenario list ---------- */
+
+export const ScenarioListSchema = z.object({
+  scenarios: z.array(
+    z.object({ id: z.string(), name: z.string(), description: z.string() }),
+  ),
+});
+export type ScenarioList = z.infer<typeof ScenarioListSchema>;

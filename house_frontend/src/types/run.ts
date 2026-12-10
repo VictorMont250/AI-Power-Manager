@@ -27,6 +27,7 @@ export type Run = RunSummary & {
   startedAt?: string;
   completedAt?: string;
   policyVersion?: string;
+  scenarioId?: string;
   stopReason?: RunStopReason;
   errorMessage?: string;
 };

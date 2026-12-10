@@ -1,0 +1,80 @@
+import type { ZodType } from "zod";
+import { mockRuns } from "@/lib/mock_data";
+import type { Run } from "@/types/run";
+import {
+  ScenarioListSchema,
+  SessionSchema,
+  StepsBatchSchema,
+} from "@/types/simulation";
+import type {
+  CreateSessionRequest,
+  ScenarioList,
+  Session,
+  StepsBatch,
+} from "@/types/simulation";
+
+/**
+ * The only place the app talks to the backend.
+ * Pages and components call these functions and never use fetch directly,
+ * so swapping the mock for the real backend changes this file and the two
+ * route handlers under src/app/api, nothing else.
+ */
+
+/* ---------- runs (still mock data; swap the bodies when the backend exists) ---------- */
+
+export async function getRuns(): Promise<Run[]> {
+  return mockRuns;
+}
+
+export async function getRun(id: string): Promise<Run | undefined> {
+  return mockRuns.find((run) => run.id === id);
+}
+
+/* ---------- sessions (call these from the browser) ---------- */
+
+const API_BASE = "/api";
+
+async function request<T>(
+  path: string,
+  schema: ZodType<T>,
+  init?: RequestInit,
+): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, init);
+  if (!response.ok) {
+    throw new Error(`Request to ${path} failed with status ${response.status}`);
+  }
+  const json: unknown = await response.json();
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue ? issue.path.map(String).join(".") : "";
+    throw new Error(
+      `Unexpected response from ${path}: ${issue?.message ?? "invalid"}${where ? ` at ${where}` : ""}`,
+    );
+  }
+  return parsed.data;
+}
+
+export function createSession(req: CreateSessionRequest): Promise<Session> {
+  return request("/sessions", SessionSchema, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+}
+
+export function getSteps(
+  sessionId: string,
+  fromStep: number,
+  count: number,
+): Promise<StepsBatch> {
+  const id = encodeURIComponent(sessionId);
+  return request(
+    `/sessions/${id}/steps?from=${fromStep}&count=${count}`,
+    StepsBatchSchema,
+  );
+}
+
+export function getScenarios(): Promise<ScenarioList> {
+  return request("/scenarios", ScenarioListSchema);
+}
