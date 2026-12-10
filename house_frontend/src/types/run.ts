@@ -9,11 +9,14 @@ export type RunStatus =
   | "cancelled"
   | "interrupted";
 
-export type RunStopReason =
-  | "value_loss_diverged"
-  | "worker_lost"
-  | "max_steps_reached"
-  | "schema_mismatch";
+export const KNOWN_STOP_REASONS = [
+  "value_loss_diverged",
+  "worker_lost",
+  "max_steps_reached",
+  "schema_mismatch",
+] as const;
+
+export type RunStopReason = string;
 
 export type RunSummary = {
   id: string;

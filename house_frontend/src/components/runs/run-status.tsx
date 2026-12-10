@@ -36,7 +36,10 @@ const statusConfig: Record<
 };
 
 export default function RunStatus({ status }: Props) {
-  const config = statusConfig[status];
+  const config = statusConfig[status] ?? {
+  label: status,
+  className: "bg-gray-100 text-gray-700",
+};
 
   return (
     <span

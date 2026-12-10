@@ -24,6 +24,9 @@ export default function PlatformLayout({
             <li>
               <Link href="/policies">Policies</Link>
             </li>
+            <li>
+              <Link href="/demo">Live demo</Link>
+            </li>
           </ul>
         </nav>
       </aside>
