@@ -8,7 +8,6 @@ import {
 } from "@/lib/mock_session";
 import {
   BACKEND_URL,
-  RUN_STEPS,
   backendScenarioIds,
   runSessionId,
 } from "@/lib/backend";
@@ -27,10 +26,10 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
-  const { policyVersion, scenarioId, seed } = parsed.data;
+  const { policyVersion, scenarioId, seed, startDate } = parsed.data;
 
   let sessionId: string;
-  let totalSteps: number;
+  let totalSteps: number | undefined; // the backend reports the real length with the first batch
   if (BACKEND_URL) {
     try {
       if (!(await backendScenarioIds()).includes(scenarioId)) {
@@ -45,8 +44,7 @@ export async function POST(request: Request) {
         { status: 502 },
       );
     }
-    sessionId = runSessionId(scenarioId, seed);
-    totalSteps = RUN_STEPS;
+    sessionId = runSessionId(scenarioId, seed, startDate);
   } else {
     if (!isMockScenario(scenarioId)) {
       return NextResponse.json(
@@ -54,6 +52,7 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+    // The mock has one fixed calendar, so startDate is ignored here.
     sessionId = mockSessionId(seed, scenarioId);
     totalSteps = MOCK_TOTAL_STEPS;
   }
@@ -64,6 +63,7 @@ export async function POST(request: Request) {
     policyVersion,
     scenarioId,
     seed,
+    startDate,
     totalSteps,
   };
   return NextResponse.json(session, { status: 201 });

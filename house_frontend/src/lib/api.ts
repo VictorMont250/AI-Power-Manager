@@ -2,12 +2,14 @@ import type { ZodType } from "zod";
 import { mockRuns } from "@/lib/mock_data";
 import type { Run } from "@/types/run";
 import {
+  PolicyListSchema,
   ScenarioListSchema,
   SessionSchema,
   StepsBatchSchema,
 } from "@/types/simulation";
 import type {
   CreateSessionRequest,
+  PolicyList,
   ScenarioList,
   Session,
   StepsBatch,
@@ -77,4 +79,8 @@ export function getSteps(
 
 export function getScenarios(): Promise<ScenarioList> {
   return request("/scenarios", ScenarioListSchema);
+}
+
+export function getPolicies(): Promise<PolicyList> {
+  return request("/policies", PolicyListSchema);
 }

@@ -6,6 +6,7 @@ import { usePlayback } from "@/state/playback";
 import { selectDisplayState } from "@/state/display";
 import SceneClient from "./SceneClient";
 import PlayControls from "./PlayControls";
+import RunTotals from "./RunTotals";
 import TracePanel from "./TracePanel";
 import { DEFAULT_POLICY } from "./ScenarioPicker";
 
@@ -48,8 +49,9 @@ export default function RunPlayer({ seed, scenarioId, policyVersion }: Props) {
   const error = storeError ?? loadError;
   return (
     <div className="flex flex-col">
-      {error && <p className="p-3 text-sm text-red-600">{error}</p>}
+      {error && <p className="p-3 text-sm text-red-600">Could not load this run: {error}</p>}
       <PlayControls />
+      <RunTotals />
       <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
         {/* The canvas needs a parent with a real height. */}
         <div className="h-[70vh] w-full">

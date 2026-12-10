@@ -1,4 +1,4 @@
-import { DemoRunSchema } from "@/types/simulation";
+import { DemoRunSchema, PolicyListSchema } from "@/types/simulation";
 import type { DemoRun } from "@/types/simulation";
 
 /**
@@ -8,19 +8,24 @@ import type { DemoRun } from "@/types/simulation";
  */
 
 export const BACKEND_URL = process.env.BACKEND_URL?.replace(/\/$/, "") ?? "";
-export const RUN_STEPS = 168; // seven days, one step per hour
 
 /* A session is just a scenario and a seed, so the id carries both. */
 
-export function runSessionId(scenario: string, seed: number): string {
-  return `run_${scenario}_${seed}`;
+export function runSessionId(
+  scenario: string,
+  seed: number,
+  startDate?: string,
+): string {
+  return `run_${scenario}_${seed}${startDate ? `_${startDate}` : ""}`;
 }
 
 export function parseRunSessionId(
   id: string,
-): { scenario: string; seed: number } | null {
-  const match = /^run_([a-z]+(?:-[a-z]+)*)_(-?\d+)$/.exec(id);
-  return match ? { scenario: match[1], seed: Number(match[2]) } : null;
+): { scenario: string; seed: number; startDate?: string } | null {
+  const match = /^run_([a-z]+(?:-[a-z]+)*)_(-?\d+)(?:_(\d{4}-\d{2}-\d{2}))?$/.exec(id);
+  return match
+    ? { scenario: match[1], seed: Number(match[2]), startDate: match[3] }
+    : null;
 }
 
 export async function backendScenarioIds(): Promise<string[]> {
@@ -37,11 +42,12 @@ export async function fetchRun(
   seed: number,
   from: number,
   count: number,
+  startDate?: string,
 ): Promise<DemoRun> {
   const response = await fetch(`${BACKEND_URL}/api/mvp/demo/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scenario, seed, from, count }),
+    body: JSON.stringify({ scenario, seed, from, count, ...(startDate ? { startDate } : {}) }),
     cache: "no-store",
   });
   if (!response.ok) {
@@ -49,4 +55,12 @@ export async function fetchRun(
     throw new Error(`backend returned ${response.status} ${text}`.trim());
   }
   return DemoRunSchema.parse(await response.json());
+}
+
+export async function backendPolicies() {
+  const response = await fetch(`${BACKEND_URL}/api/mvp/policies`, {
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`backend returned ${response.status}`);
+  return PolicyListSchema.parse(await response.json());
 }

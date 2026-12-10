@@ -2,13 +2,8 @@ import type { PlaybackState } from "@/state/playback";
 import type { HouseState } from "@/types/simulation";
 
 /**
- * The house state to draw. A rejected step has no nextState, so we walk back
- * to the last step that did and keep showing that one.
+ * The house state to draw: the result of the current step. A rejected step
+ * applies nothing, so its nextState is simply the unchanged state.
  */
-export const selectDisplayState = (s: PlaybackState): HouseState | undefined => {
-  for (let i = Math.min(s.cursor, s.steps.length - 1); i >= 0; i--) {
-    const next = s.steps[i]?.nextState;
-    if (next) return next;
-  }
-  return s.steps[0]?.state;
-};
+export const selectDisplayState = (s: PlaybackState): HouseState | undefined =>
+  s.steps[Math.min(s.cursor, s.steps.length - 1)]?.nextState ?? s.steps[0]?.state;

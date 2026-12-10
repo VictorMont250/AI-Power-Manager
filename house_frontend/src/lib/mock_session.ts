@@ -278,26 +278,41 @@ function generateRun(seed: number, scenario: MockScenario): StepResult[] {
         policyVersion: "rule-baseline-mvp-001",
         observationSchemaVersion: "house-state-v1",
         deterministic: true,
+        rationale: ROOM_IDS.map((room) =>
+          observation.rooms[room].occupied
+            ? `${room} occupied: hold ${requested[room].targetC} C`
+            : `${room} empty: ${requested[room].targetC} C`,
+        ).join("; "),
         requestedState,
         commands,
       },
-      validation: { status: rejected ? "rejected" : "ok", errors },
-      nextState: rejected ? null : nextState,
-      outcome: rejected
-        ? null
-        : {
-            energy: {
-              lightingKwh: round4(lighting),
-              heatingKwh: round4(heating),
-              coolingKwh: round4(cooling),
-            },
-            totalKwh: round4(lighting + heating + cooling),
-            costIncrementCad: round4((lighting + heating + cooling) * price),
-            comfort: {
-              living: observation.rooms.living.occupied ? comfortScore(nextTemps.living) : null,
-              bedroom: observation.rooms.bedroom.occupied ? comfortScore(nextTemps.bedroom) : null,
-            },
-          },
+      validation: {
+        status: rejected ? "rejected" : "ok",
+        errors,
+        ...(rejected && {
+          failedCommands: errors.map((e) => ({
+            index: e.index,
+            command: commands[e.index],
+            message: e.message,
+          })),
+        }),
+      },
+      // Like the real backend: a rejected step applies nothing, so nextState
+      // is the unchanged state and the outcome is still reported.
+      nextState: rejected ? observation : nextState,
+      outcome: {
+        energy: {
+          lightingKwh: round4(lighting),
+          heatingKwh: round4(heating),
+          coolingKwh: round4(cooling),
+        },
+        totalKwh: round4(lighting + heating + cooling),
+        costIncrementCad: round4((lighting + heating + cooling) * price),
+        comfort: {
+          living: observation.rooms.living.occupied ? comfortScore(nextTemps.living) : null,
+          bedroom: observation.rooms.bedroom.occupied ? comfortScore(nextTemps.bedroom) : null,
+        },
+      },
     });
 
     settings = newSettings;

@@ -1,6 +1,7 @@
 "use client";
 
 import { selectCurrent, usePlayback } from "@/state/playback";
+import { CommandSchema } from "@/types/simulation";
 import type { Command, RoomId, RoomState } from "@/types/simulation";
 
 const ROOM_NAMES: Record<RoomId, string> = { living: "Living room", bedroom: "Bedroom" };
@@ -59,6 +60,7 @@ export default function TracePanel() {
       </Section>
 
       <Section title={`The policy asked for (${decision.policyVersion})`}>
+        {decision.rationale && <p className="italic text-gray-600">{decision.rationale}</p>}
         {decision.commands.length === 0 ? (
           <p>No changes.</p>
         ) : (
@@ -74,34 +76,29 @@ export default function TracePanel() {
         <p className={rejected ? "font-semibold text-red-600" : "text-green-700"}>
           {rejected ? "Rejected: nothing was applied" : "Accepted"}
         </p>
-        {validation.errors.map((e, i) => (
-          <p key={i} className="text-red-600">
-            {e.index !== null && decision.commands[e.index]
-              ? `${describe(decision.commands[e.index])}: `
-              : ""}
-            {e.message}
-          </p>
-        ))}
+        {(validation.failedCommands ?? []).map((f, i) => {
+          const parsed = CommandSchema.safeParse(f.command);
+          return (
+            <p key={i} className="text-red-600">
+              {parsed.success ? `${describe(parsed.data)}: ` : ""}
+              {f.message}
+            </p>
+          );
+        })}
       </Section>
 
-      <Section title="Result">
-        {outcome ? (
-          <>
-            <p>
-              {outcome.totalKwh.toFixed(2)} kWh · ${outcome.costIncrementCad.toFixed(3)} this hour
-            </p>
-            <p>
-              Heating {outcome.energy.heatingKwh.toFixed(2)} · cooling{" "}
-              {outcome.energy.coolingKwh.toFixed(2)} · lighting {outcome.energy.lightingKwh.toFixed(2)} kWh
-            </p>
-            <p>
-              Comfort: living {outcome.comfort.living ?? "n/a (empty)"} · bedroom{" "}
-              {outcome.comfort.bedroom ?? "n/a (empty)"}
-            </p>
-          </>
-        ) : (
-          <p>Nothing applied. The scene keeps the previous state.</p>
-        )}
+      <Section title={rejected ? "Result (nothing applied, house unchanged)" : "Result"}>
+        <p>
+          {outcome.totalKwh.toFixed(2)} kWh · ${outcome.costIncrementCad.toFixed(3)} this hour
+        </p>
+        <p>
+          Heating {outcome.energy.heatingKwh.toFixed(2)} · cooling{" "}
+          {outcome.energy.coolingKwh.toFixed(2)} · lighting {outcome.energy.lightingKwh.toFixed(2)} kWh
+        </p>
+        <p>
+          Comfort: living {outcome.comfort.living ?? "n/a (empty)"} · bedroom{" "}
+          {outcome.comfort.bedroom ?? "n/a (empty)"}
+        </p>
       </Section>
     </div>
   );

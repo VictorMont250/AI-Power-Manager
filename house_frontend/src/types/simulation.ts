@@ -86,6 +86,7 @@ export const PolicyDecisionSchema = z.object({
     bedroom: RequestedRoomSchema,
   }),
   commands: z.array(CommandSchema),
+  rationale: z.string().optional(), // short plain-language reason from the policy
 });
 export type PolicyDecision = z.infer<typeof PolicyDecisionSchema>;
 
@@ -113,6 +114,16 @@ export const ValidationSchema = z.object({
   errors: z.array(
     z.object({ index: z.number().int().nullable(), message: z.string() }),
   ),
+  // Only on rejected steps: the failing commands with the reason for each.
+  failedCommands: z
+    .array(
+      z.object({
+        index: z.number().int().nullable(),
+        command: z.unknown().nullable(),
+        message: z.string(),
+      }),
+    )
+    .optional(),
 });
 export type Validation = z.infer<typeof ValidationSchema>;
 
@@ -121,8 +132,10 @@ export const StepResultSchema = z.object({
   state: HouseStateSchema, // exactly what the policy received
   decision: PolicyDecisionSchema, // what the policy asked for
   validation: ValidationSchema,
-  nextState: HouseStateSchema.nullable(), // null when rejected
-  outcome: OutcomeSchema.nullable(), // null when rejected
+  // A rejected step applies nothing: nextState equals state and outcome is the
+  // unchanged step's outcome. Neither is ever null.
+  nextState: HouseStateSchema,
+  outcome: OutcomeSchema,
 });
 export type StepResult = z.infer<typeof StepResultSchema>;
 
@@ -134,8 +147,12 @@ export const DemoRunSchema = z.object({
   seed: z.number().int(),
   seedEffects: z.record(z.string(), z.string()),
   startDate: z.string(),
+  startDateSource: z.enum(["request", "seed"]),
   from: z.number().int().nonnegative(),
   count: z.number().int().positive(),
+  totalSteps: z.number().int().positive(), // the real run length
+  done: z.boolean(), // true when this window reaches the end of the run
+  dataNotice: z.string(),
   policyVersion: z.string(),
   totals: z.object({ totalKwh: z.number(), costCad: z.number() }),
   steps: z.array(StepResultSchema),
@@ -148,6 +165,8 @@ export const CreateSessionRequestSchema = z.object({
   policyVersion: z.string().min(1),
   scenarioId: z.string().min(1),
   seed: z.number().int(),
+  // YYYY-MM-DD. Picks the season. Without it the backend derives a date from the seed.
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 
@@ -157,7 +176,8 @@ export const SessionSchema = z.object({
   policyVersion: z.string(),
   scenarioId: z.string(),
   seed: z.number().int(),
-  totalSteps: z.number().int().positive().optional(),
+  startDate: z.string().optional(),
+  totalSteps: z.number().int().positive().optional(), // filled in from the first batch
 });
 export type Session = z.infer<typeof SessionSchema>;
 
@@ -168,6 +188,7 @@ export const StepsBatchSchema = z.object({
   steps: z.array(StepResultSchema),
   nextStep: z.number().int().nonnegative(),
   done: z.boolean(),
+  totalSteps: z.number().int().positive().optional(),
 });
 export type StepsBatch = z.infer<typeof StepsBatchSchema>;
 
@@ -179,3 +200,16 @@ export const ScenarioListSchema = z.object({
   ),
 });
 export type ScenarioList = z.infer<typeof ScenarioListSchema>;
+
+/* ---------- policy list ---------- */
+
+export const PolicyListSchema = z.object({
+  policies: z.array(
+    z.object({
+      policyVersion: z.string(),
+      label: z.string(),
+      description: z.string(),
+    }),
+  ),
+});
+export type PolicyList = z.infer<typeof PolicyListSchema>;
