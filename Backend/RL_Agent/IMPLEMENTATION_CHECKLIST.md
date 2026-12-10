@@ -49,8 +49,11 @@ reimplement its physical transitions.
   Simulator/environment: specify applicable comfort bands and absolute safety
   limits; the simulator implements and enforces physical safety constraints.
 - [ ] **Approve reward criteria.** Project decision-makers, informed by
-  Simulator/environment outcomes: define component calculations, weights,
-  normalization, invalid-action treatment, and a reward version.
+  Simulator/environment outcomes: define component calculations,
+  invalid-action treatment, and a reward version. The normalization scales,
+  division by those scales, initial weights, and no-clipping behavior are
+  approved: discomfort 1.0, energy cost 0.3, lighting 0.5, and equipment
+  switching 0.1.
 - [ ] **Resolve development-training permission.** Evaluation and project
   decision-makers: clarify whether an explicitly development-only PPO run may
   precede final evaluation decisions, and how it is separated from formal
@@ -127,7 +130,7 @@ setpoint range/increment, and command-update semantics.
   invalid-action treatment.
 
 **Blocked by:** approved comfort/safety criteria, reward-relevant simulator
-outcomes, component definitions, weights, normalization, and reward version.
+outcomes, component definitions, and reward version.
 
 ## 5. Authoritative simulator integration and environment validation
 

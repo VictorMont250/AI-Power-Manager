@@ -296,38 +296,46 @@ separate invalid-action reward penalty.
 ### Proposed training reward structure
 
 The following is a proposed structure for translating approved training
-criteria into a scalar reward. It does not define or approve component
-calculations, weights, or normalization:
+criteria into a scalar reward. The normalization reference scales below are
+approved. Component calculations and weights remain open:
 
 ```text
 reward_t = -(
-    discomfort_weight * discomfort_penalty_t
-    + energy_cost_weight * energy_cost_t
-    + lighting_weight * lighting_penalty_t
-    + equipment_switching_weight * equipment_switching_penalty_t
+    discomfort_weight * normalized_discomfort_penalty_t
+    + energy_cost_weight * normalized_energy_cost_t
+    + lighting_weight * normalized_lighting_penalty_t
+    + equipment_switching_weight * normalized_equipment_switching_penalty_t
 )
 ```
 
 - `discomfort_penalty_t`: discomfort at time step `t`, calculated using
-  approved comfort criteria.
+  approved comfort criteria, in °C·h. Approved scale: **2 °C·h**.
 - `energy_cost_t`: energy cost at time step `t`, using approved energy and
-  electricity-price units.
+  electricity-price units. Approved scale: **1 CAD**.
 - `lighting_penalty_t`: lighting-related penalty at time step `t`, as defined
   by the approved training criteria. The API prototype has per-room
   `light_hours` schedules, but those schedules do not define when lighting is
   needed for training. The need criteria, including whether to use a daytime
   interval or the API schedules as a proxy, remain **OPEN**. The penalty
-  calculation, units, weights, and normalization also remain open.
+  calculation and units remain **OPEN**. Approved scale: **1 room-hour**.
 - `equipment_switching_penalty_t`: equipment switching penalty at time step
-  `t`, as defined by the approved training criteria.
+  `t`, as defined by the approved training criteria, measured in starts.
+  Approved scale: **2 starts**.
+- Each normalized component is its raw component divided by the corresponding
+  approved scale above, producing dimensionless values. Do not clip normalized
+  component values in the initial reward version. Component calculations and
+  reward version remain **OPEN** until approved in section 10.
 - The corresponding weights control each component's contribution to the
-  reward and must be approved before baseline training.
+  reward. The approved initial weights are: discomfort **1.0**, energy cost
+  **0.3**, lighting **0.5**, and equipment switching **0.1**. A legacy
+  invalid-action weight of 1.0 is not part of this MVP reward formula.
 
 When implementing the function, use descriptive variable names corresponding
 to these full component names; do not use abbreviated formula symbols as code
 variable names. Keep the component values separately inspectable in training
-diagnostics. The component definitions, weights, normalization, and reward
-version remain **OPEN** until approved in section 10.
+diagnostics. The component definitions and reward version remain **OPEN** until
+approved in section 10. The initial weights, normalization scales, division by
+those scales, and no-clipping behavior are approved.
 
 ### Minimum training run record
 
@@ -486,8 +494,9 @@ not by itself a performance target or an evaluation success threshold.
    indoor temperature across occupied, sleeping, unoccupied, and
    whole-house-away scenarios.
 6. Component calculations (including the lighting-need definition and
-   lighting penalty), weights, normalization, and reward version for the
-   proposed training reward structure in section 5.
+   lighting penalty) and reward version for the proposed training reward
+   structure in section 5. The normalization scales, division by those scales,
+   initial weights, and no-clipping behavior are approved.
 7. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
 
 ## 11. Suggested delivery sequence

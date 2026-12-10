@@ -249,21 +249,25 @@ evaluation and demo.
 **Assessment: Partial; a proposed structure exists, but no executable reward
 definition or lighting-need condition is approved.**
 
-**What the documents define:** MVP section 5 now gives a proposed weighted
-structure for discomfort, energy cost, lighting, and equipment switching, but
-leaves component calculations, lighting need, weights, normalization, and
-reward version open. The API has per-room `light_hours` schedules, but these
-are prototype behavior and do not define the approved lighting-need criteria.
+**What the documents define:** MVP section 5 gives a proposed weighted
+structure for discomfort, energy cost, lighting, and equipment switching.
+Normalization scales are approved: discomfort 2 °C·h, energy cost 1 CAD,
+lighting 1 room-hour, and equipment switching 2 starts; each normalized
+component is divided by its scale. Initial weights are approved: discomfort
+1.0, energy cost 0.3, lighting 0.5, and equipment switching 0.1. Component
+calculations, lighting need, and reward version remain open. Clipping
+normalized components is not allowed in the initial reward version. The API
+has per-room `light_hours` schedules, but these are prototype behavior and do
+not define the approved lighting-need criteria.
 MVP section 2 assigns reward-relevant outcomes to the Simulator/environment;
 section 10, decision 6 requires the reward decisions before baseline training.
 
 The [RL Agent guidance, “Physics and Reward Function Rules”](AGENTS.md#8-physics-and-reward-function-rules)
 requires descriptive code names and approved criteria; it does not approve
-values. The [evaluation README, “Open issues”](../../evaluation/README.md#open-issues-evaluation-is-tracking)
-and [evaluation required-data contract](../../evaluation/required_data.md#policy-decisions-what-the-policy-returns-mvp-section-4)
-mention preliminary weights and an invalid-command penalty of 1.0. These
-remain evaluation/API working assumptions, not MVP-approved reward
-requirements; the invalid-action term is not in the MVP's proposed formula.
+values. Candidate initial weights are discomfort 1.0, energy cost 0.3,
+lighting 0.5, and equipment switching 0.1; they remain unapproved. A legacy
+invalid-command penalty of 1.0 is not included in the MVP formula, and
+invalid-action reward treatment remains open.
 
 **Responsible:** Project team approves the criteria and trade-offs.
 Simulator/environment provides the authoritative outcomes and units.
@@ -271,10 +275,9 @@ Training implements and logs the approved reward; it does not unilaterally
 choose the physical criteria or weights. No individual approver is named.
 
 **Question to unblock:** “For each proposed component, what exact per-step
-calculation, units, and aggregation are approved? What weights and
-normalization should be used? Should invalid policy actions or rejected
-commands contribute a reward penalty, and if so, how? What reward version
-should identify this approved definition?”
+calculation, units, and aggregation are approved? Should invalid policy
+actions or rejected commands contribute a reward penalty, and if so, how? What
+reward version should identify this approved definition?”
 
 **RL dependency:** Blocks the reward function, component diagnostics, reward
 configuration, and any baseline training whose behavior is meant to represent
