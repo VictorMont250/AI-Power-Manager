@@ -86,11 +86,12 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
         done: batch.done,
         fetching: false,
         error: null,
-        // The real run length arrives with the batches.
-        session:
-          s.session && batch.totalSteps
-            ? { ...s.session, totalSteps: batch.totalSteps }
-            : s.session,
+        // The real run length and the data notice arrive with the batches.
+        session: s.session && {
+          ...s.session,
+          totalSteps: batch.totalSteps ?? s.session.totalSteps,
+          dataNotice: batch.dataNotice ?? s.session.dataNotice,
+        },
       }));
     } catch (e) {
       if (get().session?.sessionId !== session.sessionId) return;

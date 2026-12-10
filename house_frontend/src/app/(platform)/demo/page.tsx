@@ -1,6 +1,7 @@
 "use client";
 
 import SceneClient from "@/components/scene/SceneClient";
+import DataNotice from "@/components/scene/DataNotice";
 import PlaybackBar from "@/components/scene/PlaybackBar";
 import RunTotals from "@/components/scene/RunTotals";
 import TracePanel from "@/components/scene/TracePanel";
@@ -20,6 +21,7 @@ export default function DemoPage() {
         </div>
         <TracePanel />
       </div>
+      <DataNotice />
     </div>
   );
 }

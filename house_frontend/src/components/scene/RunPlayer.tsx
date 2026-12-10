@@ -5,6 +5,7 @@ import { getScenarios } from "@/lib/api";
 import { usePlayback } from "@/state/playback";
 import { selectDisplayState } from "@/state/display";
 import SceneClient from "./SceneClient";
+import DataNotice from "./DataNotice";
 import PlayControls from "./PlayControls";
 import RunTotals from "./RunTotals";
 import TracePanel from "./TracePanel";
@@ -59,6 +60,7 @@ export default function RunPlayer({ seed, scenarioId, policyVersion }: Props) {
         </div>
         <TracePanel />
       </div>
+      <DataNotice />
     </div>
   );
 }
