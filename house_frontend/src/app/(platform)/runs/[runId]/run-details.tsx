@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { mockRuns } from "@/lib/mock_data";
+import RunPlayer from "@/components/scene/RunPlayer";
 
 type Props = {
   params: Promise<{
@@ -27,6 +28,13 @@ export default async function RunDetails({ params }: Props) {
       <p>Type: {run.runType}</p>
       <p>Status: {run.status}</p>
       <p>Seed: {run.seed}</p>
+      {run.runType === "evaluation" && (
+        <RunPlayer
+          seed={run.seed}
+          scenarioId={run.scenarioId}
+          policyVersion={run.policyVersion}
+        />
+      )}
     </>
   );
 }
