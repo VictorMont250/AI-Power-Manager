@@ -39,15 +39,35 @@ DEMO_DATE = date(2026, 1, 15)          # same date as the section 3 example
 DEMO_SEED = 42
 POLICY_VERSION = "rule-baseline-mvp-001"
 TIME_STEP_MINUTES = 60
+MAX_RUN_STEPS = 168                    # one week of hourly steps per run
+
+# The baseline policy's away target. core.AWAY_HEAT_C (15 C) is the
+# simulator's Appendix D freeze-protection envelope, but the shared command
+# validator only accepts setpoints inside core.SETPOINT_RANGE (16-28 C), so
+# a 15 C command was rejected at every away step. The policy therefore
+# requests the validator minimum. Which number should ultimately move -
+# the away floor or the validator minimum - is an open team decision
+# (MVP_REQUIREMENTS.md section 10, items 3 and 5) for the training team.
+AWAY_TARGET_C = max(core.AWAY_HEAT_C, core.SETPOINT_RANGE[0])
+
+# Fixed monthly base charge of the tariff plan (api.py PLANS), reported
+# separately in every run summary so energy cost and bill total are never
+# conflated.
+FIXED_MONTHLY_CHARGE_CAD = core.PLANS["tou"]["base_monthly_cad"]
+
+DEMO_NOTICE = "Demo data: simulated by the seeded simulator (section 8); " \
+              "not live sensor data."
 
 # What the seed controls (also reported in every demo-run response):
-#   - start date: 2026-01-01 + (seed mod 28) days  (seed 42 -> 2026-01-15)
+#   - start date: 2026-01-01 + (seed mod 28) days  (seed 42 -> 2026-01-15),
+#     unless the request gives an explicit startDate, which wins
 #   - weather: the outdoor-temperature profile of every simulated date
 #   - occupancy is NOT randomised: it stays scenario-defined (team spec
 #     Appendix D). The seed only reaches occupancy indirectly, because a
 #     different start date can be a weekday or a weekend.
 SEED_EFFECTS = {
-    "startDate": "2026-01-01 + (seed mod 28) days",
+    "startDate": "explicit 'startDate' when provided, else "
+                 "2026-01-01 + (seed mod 28) days",
     "weather": "seeded outdoor-temperature profile per date",
     "occupancy": "scenario-defined (Appendix D); the seed affects it only "
                  "indirectly through the start date's weekday/weekend",
@@ -84,11 +104,31 @@ def demo_temps():
     return seeded_temps(DEMO_SEED, DEMO_DATE)
 
 
-def _frames(scenario, d=DEMO_DATE, temps=None, overrides=None):
+def resolve_day(seed=DEMO_SEED, start_date=None):
+    """The calendar date a state/run refers to.
+
+    An explicit start date (a `datetime.date` or a 'YYYY-MM-DD' string)
+    wins - that is how a caller selects a season. Otherwise the date is
+    derived from the seed. Raises ValueError on a malformed string.
+    """
+    if start_date is None:
+        return seeded_start_date(seed)
+    if isinstance(start_date, date):
+        return start_date
+    try:
+        return date.fromisoformat(str(start_date))
+    except ValueError:
+        raise ValueError("invalid startDate '%s' - use YYYY-MM-DD"
+                         % (start_date,))
+
+
+def _frames(scenario, d=DEMO_DATE, temps=None, overrides=None,
+            initial_t_in=None):
     frames, _ = core.simulate_day(d, "tou", scenario,
                                   temps=temps if temps is not None
                                   else demo_temps(),
-                                  overrides=overrides)
+                                  overrides=overrides,
+                                  initial_t_in=initial_t_in)
     return frames
 
 
@@ -130,14 +170,21 @@ def _state_from_frame(d, step_index, frame):
     }
 
 
-def build_house_state(scenario, step):
-    """Build one house-state-v1 object from the simulator frame at `step`."""
+def build_house_state(scenario, step, seed=DEMO_SEED, start_date=None):
+    """Build one house-state-v1 object from the simulator frame at `step`.
+
+    The day simulated is resolve_day(seed, start_date): with the defaults
+    (seed 42, no start date) this is exactly the section 3 example day,
+    2026-01-15, as before.
+    """
     if scenario not in core.SCENARIOS:
         raise ValueError("unknown scenario '%s' - valid: %s"
                          % (scenario, ", ".join(sorted(core.SCENARIOS))))
     if not isinstance(step, int) or not (0 <= step <= 23):
         raise ValueError("step must be an integer 0-23")
-    return _state_from_frame(DEMO_DATE, step, _frames(scenario)[step])
+    d = resolve_day(seed, start_date)
+    frames = _frames(scenario, d=d, temps=seeded_temps(seed, d))
+    return _state_from_frame(d, step, frames[step])
 
 
 # --------------------------------------------------------------------------
@@ -222,14 +269,19 @@ def decide(state):
     anyone = state["household"]["anyoneHome"]
     requested = {}
     commands = []
+    reasons = []
     for zid, room in state["rooms"].items():
         zone = next(z for z in core.ZONES if z["id"] == zid)
         if room["occupied"]:
             target = core.zone_setpoint(zone, step)
+            reasons.append("%s occupied: hold %.0f C" % (zid, target))
         elif anyone:
             target = core.zone_setpoint(zone, step) - core.UNOCC_SETBACK_C
+            reasons.append("%s empty: %.0f C setback" % (zid, target))
         else:
-            target = core.AWAY_HEAT_C
+            target = AWAY_TARGET_C
+            reasons.append("%s: house empty, away floor %.0f C"
+                           % (zid, target))
         indoor = room["indoorTempC"]
         if indoor < target - 0.5:
             mode = "heat"
@@ -250,6 +302,7 @@ def decide(state):
             "policyVersion": POLICY_VERSION,
             "observationSchemaVersion": state["schemaVersion"],
             "deterministic": True,
+            "rationale": "; ".join(reasons),
             "requestedState": requested,
             "commands": commands}
 
@@ -283,6 +336,18 @@ def _validate_observation(obs):
         if not isinstance(hvac.get("targetC"), (int, float)):
             return "rooms.%s.hvac.targetC is required (number)" % zid
     return None
+
+
+def policies():
+    """Policy list for a frontend picker: versions and human labels."""
+    return [{"policyVersion": POLICY_VERSION,
+             "label": "Rule-based baseline (MVP)",
+             "deterministic": True,
+             "description": "Deterministic rule-based baseline policy: "
+                            "occupied rooms hold their setpoint, empty rooms "
+                            "in an occupied house take a %.0f C setback, an "
+                            "empty house is held at the %.0f C away floor."
+                            % (core.UNOCC_SETBACK_C, AWAY_TARGET_C)}]
 
 
 def run_batch(body):
@@ -345,6 +410,27 @@ def _outcome(frame):
             "comfort": frame["comfort"]}
 
 
+def _failed_commands(commands, errors):
+    """The commands the validator rejected, with the reason for each.
+
+    Lets a caller show exactly which command failed (and why) instead of
+    only a list of messages.
+    """
+    out = []
+    if isinstance(commands, list):
+        for e in errors:
+            i = e.get("index")
+            out.append({"index": i,
+                        "command": commands[i]
+                        if isinstance(i, int) and 0 <= i < len(commands)
+                        else None,
+                        "message": e.get("message")})
+    else:
+        out = [{"index": e.get("index"), "command": None,
+                "message": e.get("message")} for e in errors]
+    return out
+
+
 def demo_step(body):
     """Apply one decision's commands for one step and return demo-step-v1.
 
@@ -354,36 +440,57 @@ def demo_step(body):
     scenario = body.get("scenario", "routine")
     step = body.get("step")
     decision = body.get("decision") or {}
+    seed = body.get("seed", DEMO_SEED)
+    if not isinstance(seed, int):
+        return 400, {"error": "'seed' must be an integer"}
     try:
-        state = build_house_state(scenario, step)
+        d = resolve_day(seed, body.get("startDate"))
+        state = build_house_state(scenario, step, seed=seed, start_date=d)
     except ValueError as e:
         return 400, {"error": str(e)}
+    temps = seeded_temps(seed, d)
     commands = decision.get("commands")
     per_room, errors = core.validate_commands(commands)
     if errors:
-        return 200, {"schemaVersion": "demo-step-v1", "state": state,
-                     "decision": decision,
-                     "validation": {"status": "rejected", "errors": errors},
-                     "nextState": None, "outcome": None}
+        # Nothing was applied: the next state IS the current state, and the
+        # outcome is what the simulator produced for the unmodified step,
+        # so a caller always has a state and an outcome to draw.
+        frame = _frames(scenario, d=d, temps=temps)[step]
+        return 200, {"schemaVersion": "demo-step-v1", "demo": True,
+                     "dataNotice": DEMO_NOTICE,
+                     "state": state, "decision": decision,
+                     "validation": {"status": "rejected", "errors": errors,
+                                    "failedCommands":
+                                        _failed_commands(commands, errors)},
+                     "nextState": state, "outcome": _outcome(frame)}
     overrides = {step: per_room} if per_room else {}
-    frame = _frames(scenario, overrides=overrides)[step]
-    return 200, {"schemaVersion": "demo-step-v1", "state": state,
-                 "decision": decision,
+    frame = _frames(scenario, d=d, temps=temps, overrides=overrides)[step]
+    return 200, {"schemaVersion": "demo-step-v1", "demo": True,
+                 "dataNotice": DEMO_NOTICE,
+                 "state": state, "decision": decision,
                  "validation": {"status": "ok", "errors": []},
-                 "nextState": _state_from_frame(DEMO_DATE, step, frame),
+                 "nextState": _state_from_frame(d, step, frame),
                  "outcome": _outcome(frame)}
 
 
 def run_loop(body):
     """Run the whole loop for a batch of steps in one call (demo-run-v1).
 
-    Body: {scenario, seed, from, count}. Steps are chained: each step's
-    decision is computed from the state produced by all previous steps'
-    applied commands, and its validated commands are applied through the
-    simulator before the next step starts. `from` is a step offset from
-    the run's start date; a run may span several days (count up to 168).
+    Body: {scenario, seed, from, count, startDate?}. Steps are chained:
+    each step's decision is computed from the state produced by all
+    previous steps' applied commands, its validated commands are applied
+    through the simulator before the next step starts, and a day's final
+    indoor temperatures carry into the next day across midnight. `from`
+    is a step offset from the run's start date; a run is at most
+    MAX_RUN_STEPS steps (one week). The start date comes from the
+    optional `startDate` (any season) or, without one, from the seed.
     Every step returns its state, decision, validation outcome, resulting
-    state, and the simulator outcome (energy, cost, comfort).
+    state, and the simulator outcome (energy, cost, comfort). A rejected
+    step applies nothing: its nextState equals its state and its outcome
+    is the unmodified step's outcome. The response reports totalSteps
+    and done for paging, per-window `totals`, and a whole-window
+    `summary` with energy by type and a bill total that includes the
+    fixed monthly charge.
     """
     from datetime import timedelta
     scenario = body.get("scenario", "routine")
@@ -396,46 +503,98 @@ def run_loop(body):
     if not isinstance(seed, int) or not isinstance(start, int) \
             or not isinstance(count, int):
         return 400, {"error": "'seed', 'from' and 'count' must be integers"}
-    if start < 0 or not (1 <= count <= 168):
-        return 400, {"error": "'from' must be >= 0 and 'count' 1-168"}
-    start_date = seeded_start_date(seed)
+    if start < 0 or not (1 <= count <= MAX_RUN_STEPS):
+        return 400, {"error": "'from' must be >= 0 and 'count' 1-%d"
+                              % MAX_RUN_STEPS}
+    try:
+        start_date = resolve_day(seed, body.get("startDate"))
+    except ValueError as e:
+        return 400, {"error": str(e)}
     overrides = {}                      # date -> {hour: per_room}
+    initials = {}                       # date -> {room: tempC} at day start
     steps = []
     totals = {"totalKwh": 0.0, "costCad": 0.0}
+    energy_by_type = {"lightingKwh": 0.0, "heatingKwh": 0.0,
+                      "coolingKwh": 0.0, "baseKwh": 0.0}
+    n_ok = n_rejected = 0
+    cur_date = None
     for g in range(start, start + count):
         d = start_date + timedelta(days=g // 24)
         hour = g % 24
         temps = seeded_temps(seed, d)
+        if d != cur_date:
+            if cur_date is not None:
+                # Midnight chaining: the previous day's final indoor
+                # temperatures become this day's starting temperatures.
+                prev = _frames(scenario, d=cur_date,
+                               temps=seeded_temps(seed, cur_date),
+                               overrides=overrides.get(cur_date, {}),
+                               initial_t_in=initials.get(cur_date))
+                initials[d] = {zid: prev[23]["rooms"][zid]["indoorTempC"]
+                               for zid in core.ROOM_IDS}
+            cur_date = d
         day_overrides = overrides.setdefault(d, {})
         frame = _frames(scenario, d=d, temps=temps,
-                        overrides=day_overrides)[hour]
+                        overrides=day_overrides,
+                        initial_t_in=initials.get(d))[hour]
         state = _state_from_frame(d, g, frame)
         decision = decide(state)
         per_room, errors = core.validate_commands(decision["commands"])
         if errors:
+            outcome = _outcome(frame)
             steps.append({"step": g, "state": state, "decision": decision,
                           "validation": {"status": "rejected",
-                                         "errors": errors},
-                          "nextState": None, "outcome": None})
-            continue
-        if per_room:
-            day_overrides[hour] = per_room
-            frame = _frames(scenario, d=d, temps=temps,
-                            overrides=day_overrides)[hour]
-        outcome = _outcome(frame)
-        totals["totalKwh"] += frame["totalKwh"]
-        totals["costCad"] += frame["costIncrement"]
-        steps.append({"step": g, "state": state, "decision": decision,
-                      "validation": {"status": "ok", "errors": []},
-                      "nextState": _state_from_frame(d, g, frame),
-                      "outcome": outcome})
+                                         "errors": errors,
+                                         "failedCommands": _failed_commands(
+                                             decision["commands"], errors)},
+                          "nextState": state, "outcome": outcome})
+            n_rejected += 1
+        else:
+            if per_room:
+                day_overrides[hour] = per_room
+                frame = _frames(scenario, d=d, temps=temps,
+                                overrides=day_overrides,
+                                initial_t_in=initials.get(d))[hour]
+            outcome = _outcome(frame)
+            steps.append({"step": g, "state": state, "decision": decision,
+                          "validation": {"status": "ok", "errors": []},
+                          "nextState": _state_from_frame(d, g, frame),
+                          "outcome": outcome})
+            n_ok += 1
+        totals["totalKwh"] += outcome["totalKwh"]
+        totals["costCad"] += outcome["costIncrementCad"]
+        for k in ("lightingKwh", "heatingKwh", "coolingKwh"):
+            energy_by_type[k] += outcome["energy"][k]
+        # The simulator's per-zone always-on base load is part of
+        # totalKwh but belongs to none of the three typed buckets;
+        # report it separately so the breakdown sums to the total.
+        energy_by_type["baseKwh"] += outcome["totalKwh"] \
+            - sum(outcome["energy"].values())
     totals = {k: round(v, 4) for k, v in totals.items()}
-    return 200, {"schemaVersion": "demo-run-v1", "scenario": scenario,
+    summary = {
+        "stepsOk": n_ok,
+        "stepsRejected": n_rejected,
+        "energyByTypeKwh": {k: round(v, 4)
+                            for k, v in energy_by_type.items()},
+        "totalKwh": totals["totalKwh"],
+        "energyCostCad": totals["costCad"],
+        "fixedMonthlyChargeCad": FIXED_MONTHLY_CHARGE_CAD,
+        "fixedChargeIncluded": True,
+        "totalCostCad": round(totals["costCad"]
+                              + FIXED_MONTHLY_CHARGE_CAD, 4),
+    }
+    return 200, {"schemaVersion": "demo-run-v1", "demo": True,
+                 "dataNotice": DEMO_NOTICE,
+                 "scenario": scenario,
                  "seed": seed, "seedEffects": SEED_EFFECTS,
                  "startDate": start_date.isoformat(),
+                 "startDateSource": "request" if body.get("startDate")
+                                      else "seed",
                  "from": start, "count": count,
+                 "totalSteps": MAX_RUN_STEPS,
+                 "done": start + count >= MAX_RUN_STEPS,
                  "policyVersion": POLICY_VERSION,
-                 "totals": totals, "steps": steps}
+                 "totals": totals, "summary": summary, "steps": steps}
 
 
 # --------------------------------------------------------------------------
@@ -470,7 +629,10 @@ class H(BaseHTTPRequestHandler):
                                         "schemas": ["house-state-v1",
                                                     "policy-decision-v1",
                                                     "inference-batch-v1",
-                                                    "demo-step-v1"]})
+                                                    "demo-step-v1",
+                                                    "demo-run-v1"]})
+            if u.path == "/api/mvp/policies":
+                return self._send(200, {"policies": policies()})
             if u.path == "/api/mvp/scenarios":
                 return self._send(200, {
                     "scenarios": scenario_metadata(),
@@ -487,7 +649,9 @@ class H(BaseHTTPRequestHandler):
                     one("scenario", "routine"), int(one("step", "7")), room))
             if u.path == "/api/mvp/state":
                 return self._send(200, build_house_state(
-                    one("scenario", "routine"), int(one("step", "7"))))
+                    one("scenario", "routine"), int(one("step", "7")),
+                    seed=int(one("seed", str(DEMO_SEED))),
+                    start_date=one("startDate")))
             return self._send(404, {"error": "not found", "path": u.path})
         except ValueError as e:
             return self._send(400, {"error": str(e)})

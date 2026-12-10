@@ -462,7 +462,9 @@ parts of this document on top of the existing simulator:
 
 The policy served is the deterministic rule-based baseline
 `rule-baseline-mvp-001` (occupied → normal setpoint, empty room in an
-occupied house → 2 °C setback, empty house → 15 °C away floor). It only
+occupied house → 2 °C setback, empty house → 16 °C away floor — raised
+from the simulator's 15 °C Appendix D envelope to the shared validator
+minimum; see the second follow-up below). It only
 proposes a requested state; the simulator owns all physical outcomes.
 
 Run it with `python3 mvp_api.py` (port `MVP_API_PORT`, default 8138).
@@ -484,3 +486,30 @@ every run response as `seedEffects`: it selects the start date
 occupancy stays scenario-defined (Appendix D) and is affected only
 indirectly through the start date's weekday/weekend. `demo-step-v1`
 responses also carry the same outcome block.
+
+**Follow-up 2 (frontend integration review, same PR):** `demo-run-v1`
+responses now report `totalSteps` (168) and `done` so the frontend can
+page a run without assuming its length. A run request accepts an
+optional `startDate` (YYYY-MM-DD) for season selection; it overrides
+the seed-derived start date, which is reported back as `startDateSource`.
+Each run response carries a whole-run `summary`: energy by type
+(lighting / heating / cooling / base load), total kWh, energy cost, and
+a bill total that includes the $20.08 fixed monthly charge
+(`fixedChargeIncluded: true`). Rejected steps now return `nextState`
+equal to the step's state and the unmodified step's `outcome` (never
+null), and `validation.failedCommands` identifies each failing command.
+Steps are chained across midnight: a day's final indoor temperatures
+seed the next day (`simulate_day` gained an optional `initial_t_in`).
+`GET /api/mvp/state` and `POST /api/mvp/demo/step` accept `seed` and
+`startDate` instead of always using the seed-42 day. Demo responses
+(`demo-step-v1`, `demo-run-v1`) are labelled with `demo: true` and a
+`dataNotice` stating the data is simulated. `GET /api/mvp/policies`
+lists policy versions and labels for a picker, each decision carries a
+short `rationale`, and `/health` lists the `demo-run-v1` schema.
+One deliberate deviation to confirm with the training team: the
+baseline policy's away target is 16 °C (the validator minimum,
+`SETPOINT_RANGE` in `api.py`), not the simulator's 15 °C Appendix D
+freeze-protection envelope — a 15 °C command is outside the published
+validator range and was rejected at every away step. Whether the away
+floor or the validator minimum should move is an open decision
+(§10 items 3 and 5).
