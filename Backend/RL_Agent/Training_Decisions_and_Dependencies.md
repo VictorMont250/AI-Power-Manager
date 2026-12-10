@@ -58,6 +58,12 @@ not document a persistent, seeded reset/step interface for a Gymnasium
 adapter. It must not be assumed to be the authoritative simulator interface
 without confirmation.
 
+For local development, [`src/env/mock_simulator.py`](src/env/mock_simulator.py)
+provides a deterministic, explicitly provisional simulator double. Its seeded
+state and simple transition heuristics support Gymnasium and observation-mapper
+development only. It does not resolve this missing dependency and must not be
+used as the authoritative simulator for training, evaluation, or demo.
+
 **Responsible:** Simulator/environment team owns the simulator per MVP
 section 2. Backend owns the application/session loop and integration boundary.
 The documents do not name the individual who will publish the interface.

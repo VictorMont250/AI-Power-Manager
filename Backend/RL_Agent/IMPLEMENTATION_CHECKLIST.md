@@ -14,15 +14,17 @@ reimplement its physical transitions.
   `__init__()`, `reset()`, `step()`, configurable observation/action/reward
   hooks, an initial simulator protocol, and YAML configuration loading.
 - [x] **Foundation validation with a fake simulator.** The project test suite
-  passed 35 tests, including Gymnasium `check_env()`, observation validation,
+  passed 64 tests, including Gymnasium `check_env()`, observation validation,
   sampled/invalid placeholder actions, reset/termination/truncation behavior,
   seed forwarding, mapper validation, and separation of the observation from
   simulator `info`.
 - [ ] **Not yet an operational smart-home environment.** The default
   observation is a one-element `float32` vector; the default action space is
   `Discrete(1)`; the default action translator is identity; and no authoritative
-  simulator implementation is connected. These defaults are scaffolding, not
-  approved policy contracts.
+  simulator implementation is connected. An explicitly configured development
+  environment can use the mock, `ObservationMapper`, action decoder, and
+  `action-space-v1`; this remains provisional and is not an authoritative
+  training integration.
 
 ## 0. Contract alignment — prerequisite
 
@@ -60,6 +62,9 @@ reimplement its physical transitions.
 
 - [x] Implement the `SmartHomeEnv` lifecycle and its separate observation,
   action, reward, and termination interfaces.
+- [x] Test a complete opt-in development episode with
+  `MockSimulator`, `ObservationMapper`, `decode_action`, and the documented
+  `MultiDiscrete` action space through the existing injection points.
 - [x] Load and validate environment settings from
   [`configs/smart_home.yaml`](./configs/smart_home.yaml).
 - [x] Test the Gymnasium API using a deterministic fake simulator.
@@ -97,21 +102,35 @@ reimplement its physical transitions.
 types/optionality and simulator integration remain pending under Contract
 alignment.
 
-## 3. Action decoder — pending command/action approval
+## 3. Action decoder — development integration implemented; public integration pending
 
-- [ ] Agree and version the PPO-internal action schema and Gymnasium space
-  after confirming the selected PPO implementation supports it.
-- [ ] Implement deterministic conversion from raw PPO action plus current
-  controls to the approved `policy-decision-v1` semantics.
-- [ ] Ensure policy commands control lighting/HVAC only; preserve the raw
+- [x] Agree and version the PPO-internal `action-space-v1` Gymnasium
+  `MultiDiscrete` schema in
+  [`action-decisions.md`](./action-decisions.md). Confirm compatibility with
+  installed Stable-Baselines3 2.9.2 using the exact six-component space.
+- [x] Implement deterministic conversion from raw PPO action plus current
+  house state to the internal requested state and command proposal in
+  [`src/decode/action_decoder.py`](./src/decode/action_decoder.py).
+- [x] Ensure decoded commands control lighting/HVAC only; preserve the raw
   action; reject invalid actions explicitly; do not silently clamp or coerce.
-- [ ] Produce the complete requested control state and only changed-control
-  commands if that proposed convention is approved.
-- [ ] Test every room/control, valid boundaries, invalid values, no-op
-  commands, and duplicate/conflicting command behavior.
+- [x] Produce the complete internal requested control state and changed-only
+  commands; represent an HVAC-off target internally as `None` and omit
+  `targetC` from its command.
+- [x] Test both rooms, mappings, setpoint boundaries, invalid actions, no-ops,
+  and that only one command is emitted per changed control.
+- [x] Wire the decoder and observation mapper into an opt-in `SmartHomeEnv`
+  using the replaceable mock interface and explicit `MultiDiscrete` action
+  space; test action trace, observations, reward separation, and episode
+  truncation.
+- [ ] Confirm the public off-target representation and command requiredness,
+  and align duplicate/conflicting-command handling with Backend owners.
 
-**Blocked by:** approved action encoding, command schema, HVAC constraints,
-setpoint range/increment, and command-update semantics.
+**Remaining dependency:** public decision/command approval, HVAC target
+requiredness and public off-mode representation, duplicate/conflict and
+idempotency rules, and confirmation of the authoritative simulator boundary.
+The decoder is wired through an explicitly configured development environment
+and mock; the default environment remains a placeholder, and the integration
+has not been validated against the authoritative simulator.
 
 ## 4. Reward implementation — pending reward approval
 
@@ -128,6 +147,10 @@ outcomes, component definitions, weights, normalization, and reward version.
 
 ## 5. Authoritative simulator integration and environment validation
 
+- [x] Provide a deterministic, explicitly provisional mock simulator at
+  [`src/env/mock_simulator.py`](./src/env/mock_simulator.py) for local
+  Gymnasium and observation-mapper development. Its interface and assumptions
+  are not authoritative and do not satisfy simulator integration.
 - [ ] Obtain the shared simulator implementation/package and its maintained,
   versioned interface. The current `AuthoritativeSimulator` protocol is only
   an initial connection point, not confirmation of the final contract.
