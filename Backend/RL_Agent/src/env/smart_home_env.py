@@ -14,10 +14,11 @@ from src.env.simulator import AuthoritativeSimulator
 ObservationBuilder = Callable[[Any], np.ndarray]
 ActionTranslator = Callable[[Any, Any], Any]
 RewardCalculator = Callable[[Any, Any, Any], float]
+PROVISIONAL_NEUTRAL_REWARD = 0.0
 
 
 class SmartHomeEnv(gym.Env[np.ndarray, Any]):
-    """Gymnasium adapter around the authoritative smart-home simulator."""
+    """Gymnasium adapter around an injected simulator interface."""
 
     metadata = {"render_modes": ["ansi", "human"], "render_fps": 1}
 
@@ -29,6 +30,7 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         action_translator: ActionTranslator | None = None,
         reward_calculator: RewardCalculator | None = None,
         render_mode: str | None = None,
+        action_space: spaces.Space[Any] | None = None,
     ) -> None:
         super().__init__()
 
@@ -52,7 +54,11 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
             shape=(self.config.observation_size,),
             dtype=np.float32,
         )
-        self.action_space = spaces.Discrete(self.config.action_size)
+        self.action_space = (
+            action_space
+            if action_space is not None
+            else spaces.Discrete(self.config.action_size)
+        )
 
         self._episode_steps = 0
         self._current_state: Any = None
@@ -65,10 +71,10 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         options: Mapping[str, Any] | None = None,
     ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
-        self._require_simulator()
+        simulator = self._require_simulator()
         self._episode_steps = 0
 
-        reset_result = self.simulator.reset(seed=seed, options=dict(options or {}))
+        reset_result = simulator.reset(seed=seed, options=dict(options or {}))
         state = self._get_reset_state(reset_result)
         self._current_state = state
 
@@ -86,14 +92,14 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         return observation, info
 
     def step(self, action: Any) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
-        self._require_simulator()
+        simulator = self._require_simulator()
         if not self.action_space.contains(action):
             raise ValueError(
                 f"Action {action!r} is outside the temporary Gymnasium action space"
             )
 
         command = self._translate_action(action, self._current_state)
-        step_result = self.simulator.step(command)
+        step_result = simulator.step(command)
 
         next_state, reward, terminated, truncated = self._normalize_step_result(
             step_result
@@ -134,7 +140,7 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
             close()
 
     def build_observation(self, state: Any) -> np.ndarray:
-        """Convert a current authoritative state to the configured RL observation."""
+        """Convert a current simulator state to the configured RL observation."""
         return self._generate_observation(state)
 
     def translate_action(self, action: Any, current_state: Any) -> Any:
@@ -147,14 +153,20 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         command: Any,
         step_result: Any,
     ) -> float:
-        """Calculate a reward from approved simulator outcomes and configuration."""
+        """Calculate reward separately from state transitions.
+
+        A simulator response without a reward uses the documented neutral
+        development fallback. This is not an approved training objective.
+        """
         if self.reward_calculator is None:
             if isinstance(step_result, tuple):
                 if len(step_result) >= 2:
                     return float(step_result[1])
             if isinstance(step_result, Mapping):
-                return float(step_result.get("reward", 0.0))
-            return 0.0
+                return float(
+                    step_result.get("reward", PROVISIONAL_NEUTRAL_REWARD)
+                )
+            return PROVISIONAL_NEUTRAL_REWARD
         return float(self.reward_calculator(next_state, command, step_result))
 
     def check_episode_termination(
@@ -170,12 +182,13 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
             bool(truncated or self._episode_steps >= self.config.max_episode_steps),
         )
 
-    def _require_simulator(self) -> None:
+    def _require_simulator(self) -> AuthoritativeSimulator:
         if self.simulator is None:
             raise RuntimeError(
-                "An authoritative simulator instance is required to reset or step "
+                "A simulator instance is required to reset or step "
                 "SmartHomeEnv"
             )
+        return self.simulator
 
     def _generate_observation(self, state: Any) -> np.ndarray:
         if self.observation_builder is not None:
@@ -250,7 +263,7 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
                 raise ValueError("Simulator step mapping must contain 'state'")
             return (
                 step_result["state"],
-                float(step_result.get("reward", 0.0)),
+                float(step_result.get("reward", PROVISIONAL_NEUTRAL_REWARD)),
                 bool(step_result.get("terminated", False)),
                 bool(step_result.get("truncated", False)),
             )

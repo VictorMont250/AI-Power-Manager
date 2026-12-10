@@ -106,7 +106,7 @@ def test_reset_and_step_lifecycle_with_authoritative_simulator_interface() -> No
 def test_reset_requires_simulator() -> None:
     env = SmartHomeEnv()
 
-    with pytest.raises(RuntimeError, match="authoritative simulator"):
+    with pytest.raises(RuntimeError, match="simulator instance"):
         env.reset()
 
 
