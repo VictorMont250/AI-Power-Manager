@@ -1,0 +1,17 @@
+environment:
+  name: "SmartHomeEnv"
+  version: "0.1.0-skeleton"
+  observation_schema_version: "rl-observation-v1-not-approved"
+  action_schema_version: "rl-action-v1-not-approved"
+  reward_schema_version: "rl-reward-v0-not-approved"
+  max_episode_steps: 100
+
+# Values below define only the temporary Gymnasium container size.
+# Observation contents and the PPO action encoding remain OPEN in MVP_REQUIREMENTS.md.
+observation:
+  size: 1
+  low: -1000000.0
+  high: 1000000.0
+
+action:
+  size: 1

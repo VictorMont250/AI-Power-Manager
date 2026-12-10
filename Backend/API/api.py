@@ -418,14 +418,24 @@ def build_predict(d, plan):
 ENV_VERSION = "smart-house-env-v1.1"
 SCORING_VERSION = "score-v1"
 
-def simulate_day(d, plan, scenario="routine", temps=None, overrides=None):
+def simulate_day(d, plan, scenario="routine", temps=None, overrides=None,
+                 initial_t_in=None):
     """Simulate one day hour by hour (indoor-temperature dynamics + thermostat deadband).
     Returns: (frames, hvac_starts) — frames follow the §6 PlaybackFrame shape.
-    overrides: {hour: {room_id: {"light": bool, "mode": str, "target": float}}}"""
+    overrides: {hour: {room_id: {"light": bool, "mode": str, "target": float}}}
+    initial_t_in: optional {room_id: tempC} starting indoor temperatures, so a
+    multi-day run can carry the previous day's final temperatures across
+    midnight instead of restarting from the night setpoint. Rooms not listed
+    (or the whole argument omitted) start from the night setpoint, exactly as
+    before."""
     if temps is None:
         temps = temps_for_date(d)
     frames = []
     t_in = {z["id"]: zone_setpoint(z, 0) for z in ZONES}
+    if initial_t_in:
+        for zid, v in initial_t_in.items():
+            if zid in t_in:
+                t_in[zid] = float(v)
     running = {z["id"]: False for z in ZONES}
     starts = {z["id"]: 0 for z in ZONES}
     for h in range(24):

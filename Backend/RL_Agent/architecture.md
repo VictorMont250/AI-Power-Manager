@@ -8,7 +8,7 @@ electricity use and cost; comfort takes priority over cost.
 
 The RL Agent is responsible for:
 
-- Gymnasium environment integration and RL-specific simulation behavior.
+- Gymnasium adapter integration with the authoritative simulator.
 - RL observation and action representations.
 - Reward calculation.
 - PPO training, experiment tracking, evaluation, and model release.
@@ -24,7 +24,8 @@ RL_Agent/
 ├── configs/                 # Versioned environment, reward, and experiment settings
 ├── src/
 │   ├── schemas/             # Versioned RL observations, actions, and related manifests
-│   ├── env/                 # Gymnasium environment and simulation integration
+│   ├── env/                 # Gymnasium adapter over the authoritative simulator
+│   │   └── observation_mapper.py # RL-owned state-to-numeric observation mapping
 │   ├── decode/              # Raw model action to public command conversion
 │   ├── baseline/            # Non-PPO policies for comparison
 │   ├── train/               # PPO training and experiment tracking
@@ -68,9 +69,9 @@ When runnable modules are added, invoke them with `python -m` from the
 | Area | Responsibility |
 |---|---|
 | `configs/` | Versioned values for comfort bands, safety limits, setpoints, tariff assumptions, reward weights, normalization, seeds, and training parameters. Validate configuration before use. |
-| `src/schemas/` | RL-owned, versioned observation/action schemas and normalization manifests. Public schemas that the backend and frontend share should live in a shared-contract location, not be independently redefined here. |
-| `src/env/` | Gymnasium interface, simulation state transitions, schedules, lighting/HVAC dynamics, energy use, reward calculation, and training-time safety constraints. Do not include API or persistence logic. |
-| `src/decode/` | Deterministic conversion from the internal model action into public light/HVAC commands. Reject or report invalid actions explicitly; do not silently rewrite them. |
+| `src/schemas/` | RL-owned, versioned observation/action schemas and normalization manifests. Keep the PPO action schema provisional until the related MVP decisions are approved. Public schemas that the backend and frontend share should live in a shared-contract location, not be independently redefined here. |
+| `src/env/` | Gymnasium adapter that translates authoritative simulator states and actions to the RL algorithm interface, and calculates the RL reward from approved simulator outcomes and criteria. `src/env/observation_mapper.py` is the separate mapper owned by the RL Agent/training team. Use descriptive names for reward components and weights in code (for example, `discomfort_penalty` and `discomfort_weight`), not abbreviated formula symbols. Keep components separately inspectable. Do not reimplement simulator transitions, schedules, device dynamics, energy use, or safety constraints. Do not include API or persistence logic. |
+| `src/decode/` | After the PPO action contract is approved, deterministically convert the internal action and current control state into the MVP `policy-decision-v1` shape: complete requested state plus commands for changed controls only. Preserve the raw action and reject or report invalid actions explicitly; do not silently rewrite them. |
 | `src/baseline/` | Simple or rule-based policies used for comparison against learned policies. Keep them independent of the PPO training implementation. |
 | `src/train/` | PPO configuration and training, seed control, MLflow tracking, metrics, and checkpoint creation. |
 | `src/eval/` | Separate training/validation/test evaluation, metrics, and baseline comparisons, including the initially planned 50 fixed held-out test seeds. Evaluation-only metrics must not enter policy observations. |
@@ -80,20 +81,20 @@ When runnable modules are added, invoke them with `python -m` from the
 
 ### Responsibilities not yet represented by a folder
 
-The adopted tree does not currently have dedicated locations for two
-responsibilities that must remain separate:
+The adopted tree does not currently have a dedicated location for inference:
 
-- **Observation builder:** Converts validated application state into the
-  canonical normalized policy observation. It must not be part of the
-  Gymnasium environment. Its module location is still to be agreed.
+- **Observation mapper:** `src/env/observation_mapper.py` is owned by the RL
+  Agent/training team. It converts the authoritative simulator state into the
+  policy's approved numerical observation. The Gymnasium environment calls the
+  mapper but does not contain mapping logic.
 - **Inference runtime:** Loads a released model and its normalization data,
   predicts deterministically, invokes the decoder, and returns commands with
   optional diagnostics. It must not be mixed into training or evaluation. A
   dedicated module location is still to be agreed before inference is
   implemented.
 
-These are documented gaps, not permission to add directories or implement
-inference during the skeleton phase.
+These are documented gaps, not permission to implement the inference runtime
+during the skeleton phase.
 
 ## Dependency direction
 
@@ -113,6 +114,9 @@ Dependency rules:
   depend on training or release code.
 - The decoder depends on the internal action and public command definitions,
   not on PPO implementation details.
+- Public command semantics follow section 4 of `MVP_REQUIREMENTS.md`. Do not
+  finalize the PPO action encoding until the open action-space, setpoint, and
+  command-update decisions are approved.
 - Training depends on the environment, schemas, configuration, and model
   persistence/release interfaces.
 - Evaluation depends on the environment, schemas, configuration, baselines, and
@@ -129,12 +133,13 @@ Dependency rules:
 
 ### Simulation and training
 
-The Gymnasium environment provides the transition and reward interface used by
-training and evaluation. Simulation covers the two rooms, lighting, HVAC,
-temperature dynamics, occupancy and sleep schedules, daylight, tariffs, and
-energy use. Training uses PPO through Stable-Baselines3. It records
-configuration, seeds, dependency versions, reward version, metrics, and
-checkpoints.
+The authoritative simulator defined by `MVP_REQUIREMENTS.md` provides state
+transitions and outcomes for both training and evaluation. The Gymnasium
+adapter translates simulator states and actions to the RL algorithm
+interface; it must not reproduce simulator dynamics. RL training uses PPO
+through Stable-Baselines3 and calculates rewards from approved simulator
+outcomes. It records configuration, seeds, dependency versions, reward
+version, metrics, and checkpoints.
 
 The policy observation contains only the agreed state features. Do not include
 evaluation-only comfort scores, bills, cumulative rewards, or future occupancy
@@ -151,9 +156,10 @@ metrics back into policy observations.
 
 Inference is a serving boundary over a released model, not a training job. It
 accepts a canonical observation, applies the matching saved normalization
-statistics, produces a deterministic action when requested, decodes that action
-to public commands, and may attach diagnostics. It does not execute commands,
-change application state, or expose PPO/SB3-specific types to the frontend.
+statistics, produces a deterministic action when requested, and—once the PPO
+action contract is approved—decodes that action according to the MVP's
+`policy-decision-v1` semantics. It does not execute commands, change
+application state, or expose PPO/SB3-specific types to the frontend.
 
 ## Backend, frontend, and shared-contract boundaries
 
@@ -162,9 +168,9 @@ change application state, or expose PPO/SB3-specific types to the frontend.
 The backend owns application APIs, application and device state, persistence,
 command validation and execution, and the final authority for device safety. It
 provides state to the observation-builder boundary and receives the agent's
-public command recommendations. The Gymnasium simulation must model compatible
-safety constraints so training behavior is consistent with deployment, while
-the backend independently validates commands before execution.
+public command recommendations. The Gymnasium adapter uses the authoritative
+simulator's transitions and safety constraints; it does not duplicate them.
+The backend independently validates commands before execution.
 
 ### Frontend
 
@@ -190,9 +196,13 @@ The initial values are configurable assumptions, not final system decisions:
 
 - Awake-and-occupied comfort band: 20–23 °C.
 - Sleeping comfort band: 17–20 °C.
-- Setpoints: 16–28 °C in 1 °C increments.
+- Setpoint validation range: 15–30 °C in 0.5 °C increments (temporary,
+  configurable development assumption; not a comfort or safety limit).
 - Reward weights: comfort 1.0, light 0.5, cost 0.3, cycling 0.1, invalid 1.0.
-- Occupancy and sleep use randomized daily schedules.
+- Occupancy uses only fixed profiles approved in `MVP_REQUIREMENTS.md`.
+  Randomize among profiles or within a profile only where the MVP permits it,
+  using seeded randomness. Do not invent occupancy behavior; profile
+  definitions and permitted variation remain subject to MVP approval.
 - Upcoming occupancy is excluded from the initial observation.
 - Electricity prices use CAD/kWh.
 - Absolute safety temperature limits are separate from comfort bands.
