@@ -22,7 +22,7 @@ export default function Scene({ state }: Props) {
   return (
     // The canvas fills its parent, so the PARENT needs a height (for example h-[70vh]).
     <div className="h-full w-full">
-      <Canvas shadows camera={{ position: [0, 16, 0.01], fov: 40 }}>
+      <Canvas shadows camera={{ position: [10, 12, 14], fov: 40 }}>
         <PlaybackDriver />
         <Sky timestamp={state?.simulation.timestamp} />
         {state && <House state={state} />}
