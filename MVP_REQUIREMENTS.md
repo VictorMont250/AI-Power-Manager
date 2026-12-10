@@ -546,3 +546,73 @@ not by itself a performance target or an evaluation success threshold.
    apply commands through the shared simulator, and show before/action/after.
 5. **Scope expansion:** add approved occupancy coverage, longer/full-year
    evaluation, trajectory chunking, and richer dashboard or 3D playback.
+
+---
+
+## 12. Implementation — Data API MVP contract layer (Seungjae)
+
+Added under these requirements as a separate module, `Backend/API/mvp_api.py`
+(existing `api.py` behaviour is unchanged). It implements the data-API-owned
+parts of this document on top of the existing simulator:
+
+| MVP section | Implementation |
+|---|---|
+| §3 Shared state contract | `build_house_state()` returns `house-state-v1` objects (simulation / electricity / household / rooms with `hvac{mode,targetC,running}`), built from the authoritative simulator frames — never reconstructed independently. |
+| §4 Batched inference | `POST /api/mvp/inference/batch` implements `inference-batch-v1`: one result per `requestId`, per-item errors (`invalid_observation`, `duplicate_request_id`) never discard other results, an unsupported `policyVersion` fails the batch explicitly. Decisions use `policy-decision-v1` (`requestedState` + change-only `commands`). |
+| §7 Scenario / feature access | `GET /api/mvp/scenarios` returns scenario metadata (`id, name, category, description`) and one-day summaries; `GET /api/mvp/features` returns the feature catalog; `GET /api/mvp/features/vector` returns one room's feature vector in catalog order. |
+| §7/§8 Demo step | `POST /api/mvp/demo/step` validates commands with the same validator as `api.py`, applies them through the simulator, and returns `demo-step-v1` with the exact input state, the decision, the validation outcome, and the resulting state. Rejected commands are recorded, never coerced. |
+| §8 Seeded demo | Demo states use a fixed date (2026-01-15) and a deterministic temperature profile (seed 42). No live or external data source is used, and the same state + deterministic policy always produces the same decision. |
+
+The policy served is the deterministic rule-based baseline
+`rule-baseline-mvp-001` (occupied → normal setpoint, empty room in an
+occupied house → 2 °C setback, empty house → 16 °C away floor — raised
+from the simulator's 15 °C Appendix D envelope to the shared validator
+minimum; see the second follow-up below). It only
+proposes a requested state; the simulator owns all physical outcomes.
+
+Run it with `python3 mvp_api.py` (port `MVP_API_PORT`, default 8138).
+Tests: `python3 -m unittest test_mvp_api` in `Backend/API`.
+
+Still open (owned by other sections of this document, not by the data API):
+run/artifact manifest storage (§5–§7), the PPO policy release (§5), and the
+frontend session channel (§7–§8).
+
+**Follow-up (team requests, same PR):** `POST /api/mvp/demo/run` runs the
+whole loop in one call — body `{scenario, seed, from, count}` returns a
+batch of chained steps (`demo-run-v1`): each step's decision is computed
+from the state produced by the previous steps' applied commands, and every
+step includes the simulator outcome (energy by type, total kWh, cost
+increment in CAD, per-room comfort) alongside — never inside — the
+house-state-v1 observation. The seed now has defined effects, reported in
+every run response as `seedEffects`: it selects the start date
+(2026-01-01 + seed mod 28 days) and the weather profile per date;
+occupancy stays scenario-defined (Appendix D) and is affected only
+indirectly through the start date's weekday/weekend. `demo-step-v1`
+responses also carry the same outcome block.
+
+**Follow-up 2 (frontend integration review, same PR):** `demo-run-v1`
+responses now report `totalSteps` (168) and `done` so the frontend can
+page a run without assuming its length. A run request accepts an
+optional `startDate` (YYYY-MM-DD) for season selection; it overrides
+the seed-derived start date, which is reported back as `startDateSource`.
+Each run response carries a whole-run `summary`: energy by type
+(lighting / heating / cooling / base load), total kWh, energy cost, and
+a bill total that includes the $20.08 fixed monthly charge
+(`fixedChargeIncluded: true`). Rejected steps now return `nextState`
+equal to the step's state and the unmodified step's `outcome` (never
+null), and `validation.failedCommands` identifies each failing command.
+Steps are chained across midnight: a day's final indoor temperatures
+seed the next day (`simulate_day` gained an optional `initial_t_in`).
+`GET /api/mvp/state` and `POST /api/mvp/demo/step` accept `seed` and
+`startDate` instead of always using the seed-42 day. Demo responses
+(`demo-step-v1`, `demo-run-v1`) are labelled with `demo: true` and a
+`dataNotice` stating the data is simulated. `GET /api/mvp/policies`
+lists policy versions and labels for a picker, each decision carries a
+short `rationale`, and `/health` lists the `demo-run-v1` schema.
+One deliberate deviation to confirm with the training team: the
+baseline policy's away target is 16 °C (the validator minimum,
+`SETPOINT_RANGE` in `api.py`), not the simulator's 15 °C Appendix D
+freeze-protection envelope — a 15 °C command is outside the published
+validator range and was rejected at every away step. Whether the away
+floor or the validator minimum should move is an open decision
+(§10 items 3 and 5).

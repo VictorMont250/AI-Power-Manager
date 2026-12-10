@@ -4,7 +4,11 @@ from typing import Any, Mapping, Protocol
 
 
 class AuthoritativeSimulator(Protocol):
-    """Protocol implemented by the shared authoritative simulator adapter."""
+    """Replaceable simulator interface used by SmartHomeEnv.
+
+    The development mock implements this protocol structurally; it does not
+    stand in for the shared authoritative simulator.
+    """
 
     def reset(
         self,
