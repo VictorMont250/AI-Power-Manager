@@ -215,3 +215,11 @@ export const PolicyListSchema = z.object({
   ),
 });
 export type PolicyList = z.infer<typeof PolicyListSchema>;
+
+/* ---------- app health ---------- */
+
+export const HealthSchema = z.object({
+  mode: z.enum(["mock", "backend"]),
+  ok: z.boolean(),
+});
+export type Health = z.infer<typeof HealthSchema>;

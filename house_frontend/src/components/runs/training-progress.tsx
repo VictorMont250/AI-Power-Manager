@@ -5,6 +5,7 @@ import { getRunMetrics } from "@/lib/api";
 import { describeStopReason } from "@/lib/stop-reasons";
 import { METRIC_KEYS } from "@/types/metrics";
 import type { MetricPoint, RunMetrics } from "@/types/metrics";
+import Panel from "@/components/ui/panel";
 import LineChart from "./line-chart";
 
 type Props = {
@@ -16,10 +17,10 @@ const toPoints = (points: MetricPoint[] | undefined) =>
   (points ?? []).map((p) => ({ x: p.step, y: p.value }));
 
 const PART_COLORS: Record<string, string> = {
-  comfort: "#2563eb",
-  light: "#d97706",
-  cost: "#059669",
-  cycling: "#7c3aed",
+  comfort: "#2dd4bf",
+  light: "#facc15",
+  cost: "#60a5fa",
+  cycling: "#a78bfa",
 };
 
 /** What a training run did: how far it got, why it stopped, and its learning curves. */
@@ -37,8 +38,8 @@ export default function TrainingProgress({ runId, stopReason }: Props) {
     };
   }, [runId]);
 
-  if (error) return <p className="text-red-600">Could not load training metrics: {error}</p>;
-  if (!data) return <p>Loading training metrics...</p>;
+  if (error) return <p className="text-bad">Could not load training metrics: {error}</p>;
+  if (!data) return <p className="text-muted">Loading training metrics...</p>;
 
   const reward = toPoints(data.metrics[METRIC_KEYS.reward]);
   const reached = reward.length ? reward[reward.length - 1].x : 0;
@@ -46,59 +47,64 @@ export default function TrainingProgress({ runId, stopReason }: Props) {
   const why = describeStopReason(stopReason);
 
   return (
-    <section className="mt-8 flex flex-col gap-6">
-      <div>
-        <h2 className="mb-2 text-lg font-semibold">Training progress</h2>
-        <div className="h-3 w-full overflow-hidden rounded-full bg-gray-200">
-          <div className="h-full bg-blue-600" style={{ width: `${percent}%` }} />
+    <div className="flex flex-col gap-6">
+      <Panel title="Progress">
+        <div className="h-2 w-full overflow-hidden rounded-full bg-raised">
+          <div className="h-full bg-accent" style={{ width: `${percent}%` }} />
         </div>
-        <p className="mt-2 text-sm">
-          {reached.toLocaleString()} of {data.targetSteps.toLocaleString()} steps ({percent}%)
+        <p className="mt-3 text-sm">
+          <span className="font-medium">{reached.toLocaleString()}</span> of{" "}
+          {data.targetSteps.toLocaleString()} steps ({percent}%)
         </p>
-        {why && <p className="mt-1 text-sm text-gray-700">{why}</p>}
-      </div>
+        {why && <p className="mt-1 text-sm text-muted">{why}</p>}
+      </Panel>
 
       {reached === 0 ? (
-        <p className="text-sm text-gray-500">No training steps have been logged yet.</p>
+        <p className="text-sm text-muted">No training steps have been logged yet.</p>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <LineChart
-            title="Average reward (higher is better)"
-            xMax={data.targetSteps}
-            series={[{ label: "reward", color: "#2563eb", points: reward }]}
-          />
-          <LineChart
-            title="Value loss (a sudden jump means unstable training)"
-            xMax={data.targetSteps}
-            series={[
-              { label: "value loss", color: "#dc2626", points: toPoints(data.metrics[METRIC_KEYS.valueLoss]) },
-            ]}
-          />
-          <div className="lg:col-span-2">
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Panel title="Average reward (higher is better)">
             <LineChart
-              title="Reward by part"
+              label="Average reward over training steps"
               xMax={data.targetSteps}
+              series={[{ label: "reward", color: "#2dd4bf", points: reward }]}
+            />
+          </Panel>
+          <Panel title="Value loss (a sudden jump means unstable training)">
+            <LineChart
+              label="Value loss over training steps"
+              xMax={data.targetSteps}
+              series={[
+                { label: "value loss", color: "#f87171", points: toPoints(data.metrics[METRIC_KEYS.valueLoss]) },
+              ]}
+            />
+          </Panel>
+          <Panel title="Reward by part" className="lg:col-span-2">
+            <LineChart
+              label="Reward by part over training steps"
+              xMax={data.targetSteps}
+              height={260}
+              wide
               series={Object.entries(METRIC_KEYS.parts).map(([name, key]) => ({
                 label: name,
                 color: PART_COLORS[name],
                 points: toPoints(data.metrics[key]),
               }))}
             />
-          </div>
+          </Panel>
         </div>
       )}
 
-      <div>
-        <h3 className="mb-2 text-sm font-semibold">Settings used</h3>
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
+      <Panel title="Settings used">
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-1.5 text-sm">
           {Object.entries(data.params).map(([key, value]) => (
             <div key={key} className="contents">
-              <dt className="text-gray-500">{key}</dt>
+              <dt className="text-muted">{key}</dt>
               <dd>{value}</dd>
             </div>
           ))}
         </dl>
-      </div>
-    </section>
+      </Panel>
+    </div>
   );
 }

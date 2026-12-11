@@ -1,2 +1,46 @@
 @import "tailwindcss";
 
+/*
+  Design tokens. Every colour in the app comes from here, so changing the look
+  means changing this block. Heat, cooling and light each keep one colour everywhere
+  (room panel, charts, scene) so the colour tells you what you are looking at.
+*/
+@theme {
+  --color-canvas: #0a1020; /* page background */
+  --color-surface: #111a2e; /* panels */
+  --color-raised: #182540; /* inputs, hovered rows */
+  --color-line: #22304d; /* borders and dividers */
+  --color-ink: #e8eef9; /* main text */
+  --color-muted: #8c9bb8; /* secondary text */
+  --color-accent: #2dd4bf; /* live data and primary actions */
+  --color-heat: #fb923c; /* heating, warnings */
+  --color-cool: #60a5fa; /* cooling, information */
+  --color-glow: #facc15; /* lights */
+  --color-ok: #34d399;
+  --color-bad: #f87171;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-geist-sans, ui-sans-serif), system-ui, -apple-system, "Segoe UI",
+    Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

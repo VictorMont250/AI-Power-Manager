@@ -1,16 +1,47 @@
-
+import Link from "next/link";
 import { mockRuns } from "@/lib/mock_data";
 import RunStats from "@/components/runs/run-stats";
 import RunList from "@/components/runs/run-list";
+import Panel from "@/components/ui/panel";
+import PageHeader from "@/components/ui/page-header";
+import { btnPrimary } from "@/components/ui/styles";
 
 export default function Home() {
+  const recent = [...mockRuns]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 6);
+
   return (
-    <main>
-      <h1>Smart House Dashboard</h1>
+    <>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Training and evaluation runs for the smart house policy."
+      />
 
       <RunStats runs={mockRuns} />
 
-      <RunList runs={mockRuns}/>
-    </main>
+      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <Panel
+          title="Recent runs"
+          padded={false}
+          aside={
+            <Link href="/runs" className="text-sm text-muted hover:text-accent">
+              View all
+            </Link>
+          }
+        >
+          <RunList runs={recent} />
+        </Panel>
+
+        <Panel title="Live simulator">
+          <p className="text-sm text-muted">
+            Watch the house hour by hour: lights, heating, who is home, and what the policy decided.
+          </p>
+          <Link href="/demo" className={`${btnPrimary} mt-4 inline-block`}>
+            Open the simulator
+          </Link>
+        </Panel>
+      </div>
+    </>
   );
 }

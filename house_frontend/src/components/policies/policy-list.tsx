@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { getPolicies } from "@/lib/api";
 import type { PolicyList as PolicyListData } from "@/types/simulation";
+import Panel from "@/components/ui/panel";
 
 /** The policies the backend can run. Fetched in the browser through /api/policies. */
 export default function PolicyList() {
@@ -15,19 +16,18 @@ export default function PolicyList() {
       .catch((e: Error) => setError(e.message));
   }, []);
 
-  if (error) return <p className="text-red-600">Could not load policies: {error}</p>;
-  if (!policies) return <p>Loading policies...</p>;
-  if (policies.length === 0) return <p>No policies available yet.</p>;
+  if (error) return <p className="text-bad">Could not load policies: {error}</p>;
+  if (!policies) return <p className="text-muted">Loading policies...</p>;
+  if (policies.length === 0) return <p className="text-muted">No policies available yet.</p>;
 
   return (
-    <ul className="space-y-3">
+    <div className="grid gap-4 md:grid-cols-2">
       {policies.map((policy) => (
-        <li key={policy.policyVersion} className="rounded-lg border p-4">
-          <p className="font-semibold">{policy.label}</p>
-          <p className="text-sm text-gray-500">{policy.policyVersion}</p>
-          <p className="mt-2 text-sm">{policy.description}</p>
-        </li>
+        <Panel key={policy.policyVersion} title={policy.label}>
+          <p className="text-sm text-muted">{policy.policyVersion}</p>
+          <p className="mt-3 text-sm">{policy.description}</p>
+        </Panel>
       ))}
-    </ul>
+    </div>
   );
 }

@@ -1,36 +1,47 @@
-
 import Link from "next/link";
-import type { RunSummary } from "@/types/run";
+import { formatWhen } from "@/lib/format";
+import type { Run } from "@/types/run";
 import RunStatus from "./run-status";
 
 type Props = {
-  runs: RunSummary[];
+  runs: Run[];
 };
 
 export default function RunList({ runs }: Props) {
   if (runs.length === 0) {
-    return <p>No runs available yet.</p>;
+    return <p className="p-5 text-sm text-muted">No runs yet. Runs appear here once a training or evaluation starts.</p>;
   }
 
   return (
-    <ul className="space-y-3">
-      {runs.map((run) => (
-        <li
-          key={run.id}
-          className="rounded-lg border p-4 hover:bg-gray-50"
-        >
-          <Link href={`/runs/${run.id}`}>
-            <div className="flex items-center justify-between">
-              <p className="font-semibold">{run.id}</p>
-              <RunStatus status={run.status} />
-            </div>
-
-            <p className="mt-2 text-sm text-gray-500">
-              {run.runType} | Seed {run.seed}
-            </p>
-          </Link>
-        </li>
-      ))}
-    </ul>
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[34rem] text-left text-sm">
+        <thead className="text-muted">
+          <tr className="border-b border-line">
+            <th className="px-5 py-2 font-normal">Run</th>
+            <th className="px-3 py-2 font-normal">Type</th>
+            <th className="px-3 py-2 font-normal">Status</th>
+            <th className="px-3 py-2 font-normal">Policy</th>
+            <th className="px-5 py-2 font-normal">Started</th>
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => (
+            <tr key={run.id} className="border-b border-line last:border-b-0 hover:bg-raised">
+              <td className="px-5 py-3">
+                <Link href={`/runs/${run.id}`} className="font-medium text-ink hover:text-accent">
+                  {run.id}
+                </Link>
+              </td>
+              <td className="px-3 py-3 capitalize">{run.runType}</td>
+              <td className="px-3 py-3">
+                <RunStatus status={run.status} />
+              </td>
+              <td className="px-3 py-3 text-muted">{run.policyVersion ?? "none yet"}</td>
+              <td className="px-5 py-3 text-muted">{formatWhen(run.startedAt ?? run.createdAt)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

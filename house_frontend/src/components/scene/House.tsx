@@ -15,10 +15,17 @@ const DEPTH = 6;
 
 /** Floor colour: warm while heating, cool while cooling, neutral otherwise. */
 function floorColor(room: RoomState): string {
-  if (!room.hvac.running) return "#cfc8bb";
-  return room.hvac.mode === "cool" ? "#9cc4e4" : "#e8a77c";
+  if (!room.hvac.running) return "#b89a78"; // bare wood
+  return room.hvac.mode === "cool" ? "#8fb4d6" : "#e39a62";
 }
 
+/*
+  There is deliberately no roof. An invisible roof that casts a shadow keeps the sun
+  out of the whole interior, so the rooms stay dark even at noon. Without one, the sun
+  reaches the floors and the walls cast the shadows, which reads as a cutaway house.
+  To bring a roof back, use <meshBasicMaterial colorWrite={false} depthWrite={false} />
+  so it is never drawn and never hides the rooms from the camera.
+*/
 function Wall({ position, size }: { position: [number, number, number]; size: [number, number, number] }) {
   return (
     <mesh position={position} castShadow receiveShadow>
@@ -47,8 +54,8 @@ function Room({ id, room }: { id: RoomId; room: RoomState }) {
         </mesh>
       )}
 
-      <Html position={[0, 0.05, DEPTH / 2 - 0.6]} center transform={false} style={{ pointerEvents: "none" }}>
-        <div className="rounded bg-black/60 px-2 py-1 text-xs text-white whitespace-nowrap">
+      <Html position={[0, 0.05, DEPTH / 2 - 1.2]} center transform={false} style={{ pointerEvents: "none" }}>
+        <div className="whitespace-nowrap rounded-md border border-line bg-canvas/80 px-2 py-1 text-xs text-ink">
           {label} · {room.indoorTempC.toFixed(1)} °C · target {room.hvac.targetC.toFixed(0)} °C
         </div>
       </Html>
@@ -62,7 +69,7 @@ export default function House({ state }: { state: HouseState }) {
     <group position={[0, 0, 0]}>
       <mesh rotation-x={-Math.PI / 2} position={[0.5, -0.02, 0]} receiveShadow>
         <planeGeometry args={[40, 40]} />
-        <meshStandardMaterial color={state.household.anyoneHome ? "#5d7a52" : "#4a5a44"} />
+        <meshStandardMaterial color={state.household.anyoneHome ? "#2c3d36" : "#243229"} />
       </mesh>
 
       <Room id="living" room={state.rooms.living} />
@@ -75,16 +82,6 @@ export default function House({ state }: { state: HouseState }) {
       <Wall position={[0.5 + total / 2, WALL_HEIGHT / 2, 0]} size={[WALL, WALL_HEIGHT, DEPTH]} />
       <Wall position={[1, WALL_HEIGHT / 2, 0]} size={[WALL, WALL_HEIGHT, DEPTH]} />
 
-      {/*
-        HARD PART 1: the invisible roof. It must cast a shadow so the sun does not
-        shine through it, but must not be drawn or hide the rooms from the camera.
-        colorWrite={false} skips the colour, depthWrite={false} stops it covering what is below.
-        The shadow pass ignores both, so the roof still shades the inside.
-      */}
-      <mesh position={[0.5, WALL_HEIGHT + 0.05, 0]} castShadow>
-        <boxGeometry args={[total + 0.4, 0.1, DEPTH + 0.4]} />
-        <meshBasicMaterial colorWrite={false} depthWrite={false} />
-      </mesh>
     </group>
   );
 }

@@ -6,5 +6,5 @@ import { usePlayback } from "@/state/playback";
 export default function DataNotice() {
   const notice = usePlayback((s) => s.session?.dataNotice);
   if (!notice) return null;
-  return <p className="p-3 text-xs text-gray-500">{notice}</p>;
+  return <p className="mt-4 text-xs text-muted">{notice}</p>;
 }

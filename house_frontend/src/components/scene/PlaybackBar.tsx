@@ -3,7 +3,7 @@
 import PlayControls from "./PlayControls";
 import ScenarioPicker from "./ScenarioPicker";
 
-/** The /demo toolbar: picker on top, play controls under it. */
+/** Kept for compatibility: picker on top, play controls under it. The new screens use SimulatorView. */
 export default function PlaybackBar() {
   return (
     <div className="flex flex-col">

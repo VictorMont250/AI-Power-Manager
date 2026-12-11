@@ -23,6 +23,8 @@ export type PlaybackState = {
   acc: number; // fraction of the next step already elapsed
 
   start: (req: CreateSessionRequest) => Promise<void>;
+  /** Back to an empty screen. Pages call this on the way in or out so one page never shows another page's run. */
+  reset: () => void;
   fetchMore: () => Promise<void>;
   play: () => void;
   pause: () => void;
@@ -46,6 +48,19 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
   done: false,
   fetching: false,
   acc: 0,
+
+  reset: () =>
+    set({
+      status: "idle",
+      error: null,
+      session: null,
+      steps: [],
+      cursor: 0,
+      playing: false,
+      done: false,
+      fetching: false,
+      acc: 0,
+    }),
 
   start: async (req) => {
     set({
