@@ -34,8 +34,7 @@ reward:
     lighting_room_hours: 1
     switching_starts: 2
   clipping: none
-# Canonical suite from canonical_scenarios.md. Proposed until decision #7
-# (evaluation horizon, scoring version, baseline, held-out seeds) is approved.
+# Canonical suite from canonical_scenarios.md.
 scenarios:
   - id: S1
     name: Occupied winter weekday
