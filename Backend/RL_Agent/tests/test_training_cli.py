@@ -1,4 +1,5 @@
 from copy import deepcopy
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -259,6 +260,43 @@ def test_cli_blocks_missing_finite_timestep(
                 str(config_path),
                 "--env-factory",
                 "approved_env:create_environment",
+                "--final-model",
+                str(tmp_path / "final_model"),
+            ]
+        )
+
+
+def test_cli_reports_documented_install_when_simulator_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "ppo.yaml"
+    _write_config(
+        config_path,
+        approved=True,
+        total_timesteps=3000,
+    )
+
+    def missing_simulator(name: str) -> Any:
+        if name == "Backend.simulator":
+            raise ModuleNotFoundError(
+                "No module named 'Backend.simulator'",
+                name="Backend.simulator",
+            )
+        return import_module(name)
+
+    monkeypatch.setattr(
+        "src.train.cli.import_module",
+        missing_simulator,
+    )
+
+    with pytest.raises(RuntimeError, match="requirements-dev.txt"):
+        main(
+            [
+                "--config",
+                str(config_path),
+                "--env-factory",
+                "src.train.offline_environment:create_environment",
                 "--final-model",
                 str(tmp_path / "final_model"),
             ]

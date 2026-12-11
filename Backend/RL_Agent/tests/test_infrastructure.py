@@ -1,4 +1,7 @@
 from importlib import import_module
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -28,3 +31,23 @@ def test_simulator_package_is_importable_from_rl_agent_project() -> None:
 
     assert package.__name__ == "Backend.simulator"
     assert package.__file__ is not None
+
+
+def test_simulator_import_from_rl_agent_working_directory() -> None:
+    rl_agent_directory = Path(__file__).resolve().parents[1]
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from Backend.simulator import SmartHomeSimulator; "
+            "print(SmartHomeSimulator.__module__)",
+        ],
+        cwd=rl_agent_directory,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Backend.simulator.simulator"
