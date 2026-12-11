@@ -29,7 +29,7 @@ type Props = {
  */
 export default function SimulatorView({ toolbar }: Props) {
   const state = usePlayback(selectDisplayState);
-  const [view, setView] = useState<CameraView>("top");
+  const [view, setView] = useState<CameraView>("tilt");
 
   const sim = state?.simulation;
 

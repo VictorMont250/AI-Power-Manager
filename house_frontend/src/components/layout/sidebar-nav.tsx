@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 
 const icon = (d: string): ReactNode => (
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -19,9 +19,10 @@ const ITEMS = [
 
 type Props = { horizontal?: boolean };
 
-export default function SidebarNav({ horizontal = false }: Props) {
-  const pathname = usePathname();
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+/** The links. `pathname` is null while the page address is not known yet, so nothing is highlighted. */
+function NavList({ pathname, horizontal }: { pathname: string | null; horizontal: boolean }) {
+  const isActive = (href: string) =>
+    pathname !== null && (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
     <nav aria-label="Main">
@@ -44,5 +45,19 @@ export default function SidebarNav({ horizontal = false }: Props) {
         ))}
       </ul>
     </nav>
+  );
+}
+
+// usePathname reads the page address, which Next.js only knows at request time.
+// Next requires that read to sit inside a Suspense boundary.
+function ActiveNav({ horizontal }: Props) {
+  return <NavList pathname={usePathname()} horizontal={horizontal ?? false} />;
+}
+
+export default function SidebarNav({ horizontal = false }: Props) {
+  return (
+    <Suspense fallback={<NavList pathname={null} horizontal={horizontal} />}>
+      <ActiveNav horizontal={horizontal} />
+    </Suspense>
   );
 }

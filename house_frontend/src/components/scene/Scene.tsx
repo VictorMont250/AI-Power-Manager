@@ -54,7 +54,7 @@ export default function Scene({ state, view = "top" }: Props) {
   return (
     // The canvas fills its parent, so the PARENT needs a height.
     <div className="h-full w-full">
-      <Canvas shadows camera={{ position: VIEW_POSITIONS.top.toArray(), fov: 40 }}>
+      <Canvas shadows camera={{ position: VIEW_POSITIONS[view].toArray(), fov: 40 }}>
         <PlaybackDriver />
         <Sky timestamp={state?.simulation.timestamp} />
         {state && <House state={state} />}
