@@ -55,6 +55,21 @@ def _load_environment_factory(
     return factory
 
 
+def _require_simulator_package() -> None:
+    """Fail explicitly when the documented editable install is missing."""
+
+    try:
+        import_module("Backend.simulator")
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("Backend", "Backend.simulator"):
+            raise
+        raise RuntimeError(
+            "Backend.simulator is not installed. From Backend/RL_Agent, "
+            "run '..\\..\\.venv\\Scripts\\python.exe -m pip install "
+            "-r requirements-dev.txt' using the repository-level .venv."
+        ) from exc
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run an explicitly approved PPO training experiment.",
@@ -100,6 +115,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     guard_pipeline = PPOTrainingPipeline(None, config)
     guard_pipeline.validate_training_request()
 
+    _require_simulator_package()
     module_name, attribute_name = args.env_factory
     environment_factory = _load_environment_factory(
         module_name,
