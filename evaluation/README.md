@@ -60,7 +60,7 @@ Comparisons are made over a full week, plus one full-year run (the API's
 
 ## Metrics
 
-From the contract draft (section 6), reported for every run:
+Report at minimum for every run, following the MVP requirements and contract:
 
 | Metric | Unit | Better |
 |---|---|---|
@@ -69,6 +69,7 @@ From the contract draft (section 6), reported for every run:
 | Average comfort violation | minutes per day outside the comfort band | Lower |
 | Peak power | kW | Lower |
 | Total reward | total | Higher |
+| Safety violation degree-hours | °C·h | Zero required |
 
 Reported beside them, from the same runs:
 
@@ -108,9 +109,10 @@ team decides:
   lighting 0.5, and equipment switching 0.1. The legacy invalid-action weight
   of 1.0 is not part of the MVP reward formula.
 - Reward normalization scales (discomfort 2 °C·h, energy cost 1 CAD,
-  lighting 1 room-hour, equipment switching 2 starts) are approved; component
-  definitions remain open. Normalized components are not clipped in the
-  initial reward version.
+  lighting 1 room-hour, equipment switching 2 starts), initial weights, and
+  the weighted normalized formula are approved. Numeric comfort bounds and
+  the reward-version identifier remain open. Normalized components are not
+  clipped in the initial reward version.
 
 ## Workflow
 

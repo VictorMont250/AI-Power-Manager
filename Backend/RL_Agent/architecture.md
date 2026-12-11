@@ -205,6 +205,9 @@ The initial values are configurable assumptions, not final system decisions:
   lighting 1 room-hour, and equipment switching 2 starts. Component
   definitions remain open. No clipping is approved for the initial reward
   version.
+- The initial weighted, normalized reward formula and component calculations
+  are approved in `MVP_REQUIREMENTS.md`; numeric comfort bounds and the reward
+  version identifier remain open.
 - Occupancy uses only fixed profiles approved in `MVP_REQUIREMENTS.md`.
   Randomize among profiles or within a profile only where the MVP permits it,
   using seeded randomness. Do not invent occupancy behavior; profile

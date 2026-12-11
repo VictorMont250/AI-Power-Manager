@@ -51,12 +51,10 @@ reimplement its physical transitions.
 - [ ] **Approve comfort and safety criteria.** Project decision-makers and
   Simulator/environment: specify applicable comfort bands and absolute safety
   limits; the simulator implements and enforces physical safety constraints.
-- [ ] **Approve reward criteria.** Project decision-makers, informed by
-  Simulator/environment outcomes: define component calculations,
-  invalid-action treatment, and a reward version. The normalization scales,
-  division by those scales, initial weights, and no-clipping behavior are
-  approved: discomfort 1.0, energy cost 0.3, lighting 0.5, and equipment
-  switching 0.1.
+- [ ] **Finalize reward prerequisites.** Approve applicable numeric comfort
+  bounds and assign the reward-version identifier. The formula, component
+  calculations, normalization scales and division, initial weights, and
+  no-clipping behavior are approved.
 - [ ] **Resolve development-training permission.** Evaluation and project
   decision-makers: clarify whether an explicitly development-only PPO run may
   precede final evaluation decisions, and how it is separated from formal
@@ -128,7 +126,7 @@ alignment.
 **Blocked by:** approved action encoding, command schema, HVAC constraints,
 setpoint range/increment, and command-update semantics.
 
-## 4. Reward implementation — pending reward approval
+## 4. Reward implementation — formula approved; implementation pending
 
 - [ ] Implement only the approved reward formula and version.
 - [ ] Calculate each approved component separately from authoritative
@@ -138,8 +136,15 @@ setpoint range/increment, and command-update semantics.
 - [ ] Test component calculations, units, edge cases, and any approved
   invalid-action treatment.
 
-**Blocked by:** approved comfort/safety criteria, reward-relevant simulator
-outcomes, component definitions, and reward version.
+The approved temperature-discomfort calculation remains the occupied-room
+deviation outside the applicable comfort bounds, integrated over simulator
+substeps using authoritative temperature and occupancy outcomes. Do not
+replace it with the separate 15 °C safety-violation metric. Numeric comfort
+bounds remain open.
+
+**Blocked by:** numeric comfort bounds, authoritative simulator outcomes and
+units, the reward-version identifier, and simulator support for approved
+occupancy/activity schedules.
 
 ## 5. Authoritative simulator integration and environment validation
 

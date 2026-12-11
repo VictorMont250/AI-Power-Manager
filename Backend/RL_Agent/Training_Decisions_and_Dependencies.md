@@ -249,35 +249,31 @@ unapproved and do not override the 15 °C safety minimum.
 Simulator/environment team defines and enforces them in the authoritative
 simulator. Training implements no independent safety limits.
 
-**Question to unblock:** “What comfort bands apply to occupied-awake,
+**Question to unblock:** “What numeric comfort bands apply to occupied-awake,
 occupied-asleep, unoccupied-room, and whole-house-away states? What additional
 absolute temperature/device safety limits apply, and how must the simulator
-enforce the approved 15 °C minimum and other approved limits? Which conditions
-count as discomfort for reward calculation?”
+enforce the approved 15 °C minimum and other approved limits?”
 
-**RL dependency:** Blocks approved discomfort penalties, safety/action
+**RL dependency:** Blocks numeric discomfort calculations, safety/action
 validation tests, and training against the same physical constraints used by
 evaluation and demo.
 
 ### 7. Training reward
 
-**Assessment: Partial; a proposed structure exists, but no executable reward
-definition is approved. The lighting-need condition and awake/asleep states
-are approved, but the activity schedule and penalty calculation remain open.**
+**Assessment: Partial; the initial reward formula is approved, but implementation
+is blocked by numeric comfort bounds, simulator integration, and the reward
+version identifier.**
 
-**What the documents define:** MVP section 5 gives a proposed weighted
-structure for discomfort, energy cost, lighting, and equipment switching.
-Normalization scales are approved: discomfort 2 °C·h, energy cost 1 CAD,
-lighting 1 room-hour, and equipment switching 2 starts; each normalized
-component is divided by its scale. Initial weights are approved: discomfort
-1.0, energy cost 0.3, lighting 0.5, and equipment switching 0.1. Component
-calculations, the awake/asleep schedule for lighting need, and reward version
-remain open. Lighting is needed when a room is occupied and its occupants are
-awake. Clipping normalized components is not allowed in the initial reward
-version. The API has per-room `light_hours` schedules, but these are prototype
-behavior and do not define the approved lighting-need criteria.
-MVP section 2 assigns reward-relevant outcomes to the Simulator/environment;
-section 10, decision 6 requires the reward decisions before baseline training.
+**What the documents define:** MVP section 5 approves the weighted normalized
+penalty formula and its component calculations: discomfort outside the
+applicable comfort band, electricity cost, lighting-state mismatch when a
+room's occupied-and-awake need is unmet or exceeded, and HVAC start events.
+Approved scales are discomfort 2 °C·h, energy cost 1 CAD, lighting 1
+room-hour, and equipment switching 2 starts. Approved weights are discomfort
+1.0, energy cost 0.3, lighting 0.5, and equipment switching 0.1. Normalized
+components are not clipped; invalid actions are not part of the formula.
+Numeric comfort bounds and the reward-version identifier remain open. The
+Simulator/environment must provide authoritative outcomes and units.
 
 The [RL Agent guidance, “Physics and Reward Function Rules”](AGENTS.md#8-physics-and-reward-function-rules)
 requires descriptive code names and approved criteria. The initial weights
@@ -290,10 +286,9 @@ Simulator/environment provides the authoritative outcomes and units.
 Training implements and logs the approved reward; it does not unilaterally
 choose the physical criteria or weights. No individual approver is named.
 
-**Question to unblock:** “For each proposed component, what exact per-step
-calculation, units, and aggregation are approved? Should invalid policy
-actions or rejected commands contribute a reward penalty, and if so, how? What
-reward version should identify this approved definition?”
+**Question to unblock:** “What numeric comfort bands apply, and what reward
+version should identify the approved formula? Does the authoritative simulator
+provide all component outcomes with the required units?”
 
 **RL dependency:** Blocks the reward function, component diagnostics, reward
 configuration, and any baseline training whose behavior is meant to represent

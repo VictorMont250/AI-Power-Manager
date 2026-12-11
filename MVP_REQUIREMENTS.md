@@ -325,11 +325,12 @@ before the simulator step, so no simulator transition or transition reward is
 produced. This fail-fast rule is diagnostic behavior; it does not define a
 separate invalid-action reward penalty.
 
-### Proposed training reward structure
+### Approved initial training reward formula
 
-The following is a proposed structure for translating approved training
-criteria into a scalar reward. The normalization reference scales below are
-approved. Component calculations and weights remain open:
+The training objective is to use a weighted, normalized penalty function that
+prioritizes occupant comfort while reducing electricity costs and unnecessary
+equipment use. This formula is approved; numerical comfort bands and the
+reward-version identifier remain open.
 
 ```text
 reward_t = -(
@@ -340,23 +341,31 @@ reward_t = -(
 )
 ```
 
-- `discomfort_penalty_t`: discomfort at time step `t`, calculated using
-  approved comfort criteria, in °C·h. Approved scale: **2 °C·h**.
+- `discomfort_penalty_t`: for each simulator substep `k`, calculate each
+  room's deviation as
+  `max(0, lower_comfort_bound - simulator_room_temperature) +
+  max(0, simulator_room_temperature - upper_comfort_bound)`. Sum this
+  deviation over occupied rooms and multiply by the substep duration in hours;
+  sum the substep results over time step `t`. Use simulator-reported
+  temperatures and occupancy, not requested setpoints. The result is measured
+  in °C·h. Numeric comfort bounds, including whether they vary by activity,
+  remain open under section 10, decision 5. Approved scale: **2 °C·h**.
 - `energy_cost_t`: energy cost at time step `t`, using approved energy and
-  electricity-price units. Approved scale: **1 CAD**.
-- `lighting_penalty_t`: lighting-related penalty at time step `t`, as defined
-  by the approved training criteria. Lighting is needed when a room is
-  occupied and its occupants are awake, according to the approved activity
-  schedule in section 3. The API prototype's per-room `light_hours` schedules
-  do not define this need. The penalty calculation and its units remain
-  **OPEN**. Approved scale: **1 room-hour**.
+  electricity-price units. Calculate it from simulator-reported energy
+  consumption and price for the step, in CAD. Approved scale: **1 CAD**.
+- `lighting_penalty_t`: sum, over rooms, of the hours in the step where the
+  simulator's resulting light state differs from lighting need. Lighting is
+  needed when a room is occupied and its occupants are awake, according to the
+  approved schedules in section 3. Unnecessary lighting and missing needed
+  lighting each count as a mismatch. The component is measured in room-hours.
+  The API prototype's per-room `light_hours` schedules do not define lighting
+  need. Approved scale: **1 room-hour**.
 - `equipment_switching_penalty_t`: equipment switching penalty at time step
-  `t`, as defined by the approved training criteria, measured in starts.
-  Approved scale: **2 starts**.
+  `t`, measured as the number of HVAC start events (off-to-running transitions)
+  during the step. Approved scale: **2 starts**.
 - Each normalized component is its raw component divided by the corresponding
   approved scale above, producing dimensionless values. Do not clip normalized
-  component values in the initial reward version. Component calculations and
-  reward version remain **OPEN** until approved in section 10.
+  component values in the initial reward version.
 - The corresponding weights control each component's contribution to the
   reward. The approved initial weights are: discomfort **1.0**, energy cost
   **0.3**, lighting **0.5**, and equipment switching **0.1**. A legacy
@@ -365,9 +374,12 @@ reward_t = -(
 When implementing the function, use descriptive variable names corresponding
 to these full component names; do not use abbreviated formula symbols as code
 variable names. Keep the component values separately inspectable in training
-diagnostics. The component definitions and reward version remain **OPEN** until
-approved in section 10. The initial weights, normalization scales, division by
-those scales, and no-clipping behavior are approved.
+diagnostics. Numeric comfort bounds and the reward-version identifier remain
+**OPEN** under section 10. The initial formula, component calculations,
+weights, normalization scales, division by those scales, and no-clipping
+behavior are approved. Invalid
+actions are not a reward component; initial development training fails
+explicitly before a simulator transition when an invalid action occurs.
 
 ### Minimum training run record
 
@@ -406,6 +418,13 @@ Training metrics and evaluation metrics must be clearly distinguished.
   failed or interrupted runs.
 - Keep training reward separate from reported evaluation metrics, such as
   energy, cost, comfort, and HVAC starts.
+- Report safety violations separately as `safety_violation_degree_hours`:
+  for every room, integrate `max(0, 15 °C - room_temperature)` over the
+  evaluation step in hours, regardless of occupancy. The unit is °C·h; a
+  value above zero indicates a breach of the approved 15 °C simulator safety
+  minimum. This is a diagnostic metric, not a training-reward component, and
+  does not replace enforcing the minimum in the simulator or alter the
+  discomfort component defined in section 5.
 - Evaluation horizon, metric definitions, scoring version, comfort limits,
   safety limits other than the approved 15 °C minimum, and held-out seed set
   are **OPEN** until approved.
@@ -527,10 +546,10 @@ not by itself a performance target or an evaluation success threshold.
 5. Comfort bands and any safety limits other than the approved 15 °C minimum
    indoor temperature across occupied, sleeping, unoccupied, and
    whole-house-away scenarios.
-6. Component calculations (including the lighting penalty) and reward version
-   for the proposed training reward structure in section 5. The lighting-need
-   condition is approved. The normalization scales, division by those scales,
-   initial weights, and no-clipping behavior are also approved.
+6. Assign a reward-version identifier. The formula, component calculations,
+   lighting-need condition, normalization scales and division, initial
+   weights, and no-clipping behavior in section 5 are approved. Numeric
+   comfort bounds remain covered by decision 5.
 7. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
 
 ## 11. Suggested delivery sequence
