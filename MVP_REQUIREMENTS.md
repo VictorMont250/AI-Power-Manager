@@ -53,7 +53,19 @@ send a new inference request for every simulation step.
 
 The approved minimum indoor-temperature safety limit is **15 °C** for occupied,
 sleeping, unoccupied, and whole-house-away scenarios. This is a simulator safety
-constraint, not a comfort target or a training reward component.
+constraint, not a comfort target or a training reward component. If normal
+simulation dynamics would take a room below 15 °C, the simulator applies
+emergency heating to keep the room at or above 15 °C. Emergency heating energy
+and its variable electricity cost are included in the interval measurements and
+reward, and the intervention is recorded in simulator diagnostics.
+
+The simulator distinguishes thermal output from electrical input. The thermal
+energy required to raise a room from its normally simulated temperature to
+15 °C is calculated from the room's thermal capacitance. Emergency-heating
+runtime is derived from that thermal energy and the HVAC's thermal output
+(`heating_power`). Electrical consumption is derived from that runtime and the
+HVAC electrical input power (`hvac_power_watts`), then multiplied by the
+applicable tariff to obtain variable electricity cost.
 
 ### Authoritative simulator boundary
 
@@ -74,28 +86,34 @@ step(validated_commands: list[public command objects])
 
 The `step` result fields, in order, are the complete next state,
 simulator-determined scalar reward, `terminated`, `truncated`, and diagnostic
-info. `terminated` reports a simulator-defined terminal condition;
-`truncated` reports an externally imposed episode cutoff (for example, an
-approved time/step horizon). Exact terminal conditions and horizon ownership
-must be confirmed before integration.
+info. `terminated` is reserved for an explicitly defined simulator terminal
+condition. Reaching the configured episode horizon returns `truncated=True`;
+ordinary time-limit completion does not set `terminated=True`. The `info`
+mapping includes reward measurements, `reward-v1` as the reward version, and
+relevant diagnostics, including emergency-heating interventions.
+
+`max_episode_steps` is an approved optional reset option. The simulator keeps
+a configured default horizon and accepts `reset(options={"max_episode_steps":
+N})` to override it for an episode. The supplied value must be a positive
+integer. Reaching the configured horizon returns `truncated=True`.
 
 Backend validates commands before calling `step`. If any command is invalid,
 reject the complete action atomically, apply none, leave simulator state/time
 unchanged, record structured validation errors, and produce no transition
 reward. Reset/step failures must be surfaced explicitly; implementations must
 not silently coerce invalid input or return success-shaped fallback data.
+Failed transitions must not partially modify state or advance simulation time.
 At the simulator library boundary, reset/step failures must raise an explicit
 error (or use an explicitly agreed typed RPC error); they must not be converted
-to a normal transition result. Concrete error types and rollback guarantees
-for failures after partial simulator work remain for Simulator/environment
-confirmation.
+to a normal transition result. Concrete error types remain for
+Simulator/environment confirmation.
 
 This defines the required boundary, not a claim that the authoritative
 implementation already exists. Simulator/environment and Backend must still
 confirm the maintained implementation/package, concrete public command and
-info schemas, reset-option/scenario behavior, simulation cadence, terminal
-conditions, truncation/horizon ownership, and failure/rollback semantics if a
-step fails after partial internal work.
+info schemas, scenario behavior, simulation cadence, explicitly defined
+terminal conditions, and concrete failure types. `max_episode_steps` is
+approved; other reset options remain unapproved.
 
 ## 3. Shared state and observation contract
 
@@ -410,11 +428,14 @@ before the simulator step, so no simulator transition or transition reward is
 produced. This fail-fast rule is diagnostic behavior; it does not define a
 separate invalid-action reward penalty.
 
-### Proposed training reward structure
+### Approved `reward-v1` training reward
 
-The following is a proposed structure for translating approved training
-criteria into a scalar reward. The normalization reference scales and initial
-weights below are approved; component calculations remain open:
+The simulator owns scalar reward calculation and returns the scalar reward from
+the authoritative five-result step contract. The RL Agent must not calculate a
+competing scalar reward. It may consume simulator reward measurements for
+diagnostics and reporting.
+
+The approved `reward-v1` structure is:
 
 ```text
 reward_t = -(
@@ -425,34 +446,53 @@ reward_t = -(
 )
 ```
 
-- `discomfort_penalty_t`: discomfort at time step `t`, calculated using
-  approved comfort criteria, in °C·h. Approved scale: **2 °C·h**.
-- `energy_cost_t`: energy cost at time step `t`, using approved energy and
-  electricity-price units. Approved scale: **1 CAD**.
-- `lighting_penalty_t`: lighting-related penalty at time step `t`, as defined
-  by the approved training criteria. Lighting is needed when a room is
-  occupied and its occupants are awake, according to the approved activity
-  schedule in section 3. The API prototype's per-room `light_hours` schedules
-  do not define this need. The penalty calculation and its units remain
-  **OPEN**. Approved scale: **1 room-hour**.
-- `equipment_switching_penalty_t`: equipment switching penalty at time step
-  `t`, as defined by the approved training criteria, measured in starts.
-  Approved scale: **2 starts**.
+The expanded initial `reward-v1` calculation is:
+
+```text
+reward_t = -(
+    1.0 * discomfort_penalty_t / 2.0
+    + 0.3 * energy_cost_t / 1.0
+    + 0.5 * lighting_penalty_t / 1.0
+    + 0.1 * equipment_switching_penalty_t / 2.0
+)
+```
+
+- `discomfort_penalty_t`: discomfort at time step `t`, measured in °C·h.
+  Occupied, awake rooms use the 20–23 °C comfort band. Occupied, sleeping rooms
+  use the 17–20 °C comfort band. Unoccupied rooms have zero discomfort.
+  The approved scale is **2 °C·h**.
+- `energy_cost_t`: actual variable electricity cost for the completed interval,
+  in CAD. Fixed charges are excluded. The approved scale is **1 CAD**.
+- `lighting_penalty_t`: the room-time mismatch between actual lighting and
+  lighting need, measured in room-hours. A room needs lighting when it is
+  occupied and awake. Both unnecessary lighting and missing lighting are
+  penalized. The approved scale is **1 room-hour**.
+- `equipment_switching_penalty_t`: the number of HVAC false-to-true running
+  transitions during the completed interval, measured in starts. A mode change
+  while the unit is already running is not a new start. The approved scale is
+  **2 starts**.
 - Each normalized component is its raw component divided by the corresponding
   approved scale above, producing dimensionless values. Do not clip normalized
-  component values in the initial reward version. Component calculations and
-  reward version remain **OPEN** until approved in section 10.
+  component values in `reward-v1`.
 - The corresponding weights control each component's contribution to the
-  reward. The approved initial weights are: discomfort **1.0**, energy cost
-  **0.3**, lighting **0.5**, and equipment switching **0.1**. A legacy
-  invalid-action weight of 1.0 is not part of this MVP reward formula.
+  reward. The approved weights are: discomfort **1.0**, energy cost **0.3**,
+  lighting **0.5**, and equipment switching **0.1**. A legacy invalid-action
+  weight of 1.0 is not part of `reward-v1`.
+
+The simulator calculates this scalar after each successful, completed
+simulation interval. Invalid commands are rejected before the transition and
+receive no reward penalty.
 
 When implementing the function, use descriptive variable names corresponding
 to these full component names; do not use abbreviated formula symbols as code
 variable names. Keep the component values separately inspectable in training
-diagnostics. The component definitions and reward version remain **OPEN** until
-approved in section 10. The initial weights, normalization scales, division by
-those scales, and no-clipping behavior are approved.
+diagnostics. The reward version is **reward-v1**. Changes to formulas, weights,
+scales, or component semantics require a new reward version.
+
+Every known HVAC unit must appear in interval measurements. An empty transitions
+tuple means that the known unit had no running-start transitions during the
+interval. Empty HVAC unit collections are invalid; missing measurements must
+not be interpreted as zero.
 
 ### Minimum training run record
 
@@ -604,9 +644,10 @@ not by itself a performance target or an evaluation success threshold.
 
 1. Canonical public room IDs and public state/command schemas, units, and
    versions. The RL-internal `action-space-v1` is approved in section 4.
-2. Simulation time step and the concrete authoritative reset/step interface.
-   Simulator ownership is assigned in section 2; Simulator/environment and
-   Backend must confirm and deliver the maintained implementation.
+2. Simulation time step and the maintained authoritative implementation.
+   The five-result reset/step contract is approved in section 2;
+   Simulator/environment and Backend must confirm and deliver the maintained
+   implementation, concrete command/info schemas, and cadence.
 3. Public HVAC target bounds/increments and target requiredness by mode, plus
    command-update semantics, idempotency, and duplicate/conflicting-command
    handling. Internal encoding and its 16–28 °C / 0.5 °C grid are approved in
@@ -615,14 +656,9 @@ not by itself a performance target or an evaluation success threshold.
    arrivals/departures and awake/asleep status, and seeded profile variation.
    Extending simulator-owned profiles with occupant activity, the wake/sleep
    times, and the room-occupancy schedules in section 3 are approved.
-5. Comfort bands and any safety limits other than the approved 15 °C minimum
-   indoor temperature across occupied, sleeping, unoccupied, and
-   whole-house-away scenarios.
-6. Component calculations (including the lighting penalty) and reward version
-   for the proposed training reward structure in section 5. The lighting-need
-   condition is approved. The normalization scales, division by those scales,
-   initial weights, and no-clipping behavior are also approved.
-7. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
+5. Safety limits other than the approved 15 °C minimum indoor temperature
+   across occupied, sleeping, unoccupied, and whole-house-away scenarios.
+6. Evaluation horizon, metrics/scoring version, baseline, and held-out seeds.
 
 ## 11. Suggested delivery sequence
 

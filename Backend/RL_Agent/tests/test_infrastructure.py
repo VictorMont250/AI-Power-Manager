@@ -21,3 +21,10 @@ def test_source_packages_are_importable(package_name: str) -> None:
 
     assert package.__name__ == package_name
     assert package.__file__ is not None
+
+
+def test_simulator_package_is_importable_from_rl_agent_project() -> None:
+    package = import_module("Backend.simulator")
+
+    assert package.__name__ == "Backend.simulator"
+    assert package.__file__ is not None

@@ -17,10 +17,10 @@ from src.reward.reward import (
 )
 from src.reward.env_adapter import (
     MissingRewardMeasurementsError,
-    RewardCalculator,
     RewardInputBuilder,
-    create_reward_calculator,
+    convert_simulator_reward_measurements,
     mock_reward_input_builder,
+    simulator_reward_input_builder,
 )
 from src.reward.raw_components import (
     AWAKE_COMFORT_MAX_C,
@@ -58,10 +58,10 @@ __all__ = [
     "RewardComponentInputs",
     "calculate_reward",
     "MissingRewardMeasurementsError",
-    "RewardCalculator",
     "RewardInputBuilder",
-    "create_reward_calculator",
+    "convert_simulator_reward_measurements",
     "mock_reward_input_builder",
+    "simulator_reward_input_builder",
     "AWAKE_COMFORT_MAX_C",
     "AWAKE_COMFORT_MIN_C",
     "SLEEPING_COMFORT_MAX_C",

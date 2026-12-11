@@ -131,6 +131,7 @@ class RewardIntervalMeasurements:
     rooms: tuple[RoomIntervalMeasurements, ...]
     variable_electricity_cost_cad: float
     hvac_units: tuple[HVACUnitMeasurements, ...]
+    emergency_heating_kwh: float = 0.0
 
     def __post_init__(self) -> None:
         _validate_finite_number(
@@ -156,6 +157,13 @@ class RewardIntervalMeasurements:
         )
         if self.variable_electricity_cost_cad < 0:
             raise ValueError("Electricity cost cannot be negative")
+
+        _validate_finite_number(
+            self.emergency_heating_kwh,
+            "emergency_heating_kwh",
+        )
+        if self.emergency_heating_kwh < 0:
+            raise ValueError("Emergency heating energy cannot be negative")
 
         if not all(
             isinstance(room, RoomIntervalMeasurements)

@@ -40,11 +40,25 @@ class PPOTrainingPipeline:
             missing.append("reward_approved")
         if not gate.authoritative_simulator_approved:
             missing.append("authoritative_simulator_approved")
-        if not gate.public_command_contract_approved:
-            missing.append("public_command_contract_approved")
+        # Public API command validation is deployment-only; direct simulator
+        # training uses the approved internal DecodedAction interface.
         if not gate.episode_protocol_approved:
             missing.append("episode_protocol_approved")
         return tuple(missing)
+
+    def validate_training_request(self) -> None:
+        """Require all approvals and a finite training horizon."""
+
+        missing = self.missing_training_approvals()
+        if missing:
+            raise TrainingBlockedError(
+                "PPO training is blocked; unresolved approvals: "
+                + ", ".join(missing)
+            )
+        if self.config.total_timesteps is None:
+            raise TrainingBlockedError(
+                "PPO training is blocked; ppo.total_timesteps is pending approval"
+            )
 
     def validate_environment(self) -> None:
         action_space = getattr(self.env, "action_space", None)
@@ -105,16 +119,7 @@ class PPOTrainingPipeline:
         *,
         callbacks: list[BaseCallback] | None = None,
     ) -> PPO:
-        missing = self.missing_training_approvals()
-        if missing:
-            raise TrainingBlockedError(
-                "PPO training is blocked; unresolved approvals: "
-                + ", ".join(missing)
-            )
-        if self.config.total_timesteps is None:
-            raise TrainingBlockedError(
-                "PPO training is blocked; ppo.total_timesteps is pending approval"
-            )
+        self.validate_training_request()
         model = self.prepare_model()
         return model.learn(
             total_timesteps=self.config.total_timesteps,

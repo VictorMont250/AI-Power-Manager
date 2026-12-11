@@ -2,6 +2,18 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from Backend.simulator import (
+    ElectricityTariff,
+    HVACTransition,
+    HVACUnitMeasurements,
+    HouseholdSchedule,
+    HouseholdScheduleConfig,
+    RewardIntervalMeasurements,
+    RoomDynamicsConfig,
+    RoomIntervalMeasurements,
+    RoomMeasurement,
+    SmartHomeSimulator,
+)
 from src.reward import (
     DiscomfortInputs,
     EnergyCostInputs,
@@ -19,7 +31,8 @@ from src.reward import (
     calculate_equipment_switching,
     calculate_lighting,
     calculate_raw_reward_components,
-    create_reward_calculator,
+    convert_simulator_reward_measurements,
+    simulator_reward_input_builder,
 )
 
 
@@ -139,7 +152,7 @@ def test_lighting_penalizes_missing_and_unnecessary_equally() -> None:
     ) == pytest.approx(1.0)
 
 
-def test_lighting_returns_mismatch_proportion_of_room_time() -> None:
+def test_lighting_returns_mismatch_room_hours() -> None:
     rooms = (
         RoomInterval(
             room_id="living",
@@ -158,7 +171,7 @@ def test_lighting_returns_mismatch_proportion_of_room_time() -> None:
 
     assert calculate_lighting(
         LightingInputs(interval_duration_hours=1.0, rooms=rooms)
-    ) == pytest.approx(0.25)
+    ) == pytest.approx(0.5)
 
 
 def test_lighting_uses_sleep_as_not_needing_light() -> None:
@@ -350,20 +363,19 @@ def test_equipment_switching_rejects_duplicate_unit_and_inconsistent_sequence() 
         calculate_equipment_switching(inconsistent)
 
 
-@pytest.mark.parametrize(
-    "hvac_units",
-    (
-        (),
-        (HvacUnitTransitions("living", ()),),
-    ),
-)
-def test_equipment_switching_rejects_empty_hvac_input(
-    hvac_units: tuple[HvacUnitTransitions, ...],
-) -> None:
+def test_equipment_switching_rejects_empty_hvac_units() -> None:
     with pytest.raises(ValueError, match="at least one"):
         calculate_equipment_switching(
-            EquipmentSwitchingInputs(hvac_units=hvac_units)
+            EquipmentSwitchingInputs(hvac_units=())
         )
+
+
+def test_equipment_switching_accepts_known_unit_with_no_transitions() -> None:
+    inputs = EquipmentSwitchingInputs(
+        hvac_units=(HvacUnitTransitions("living", ()),)
+    )
+
+    assert calculate_equipment_switching(inputs) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -488,7 +500,7 @@ def test_raw_reward_components_are_compatible_with_aggregation() -> None:
     assert breakdown.equipment_switching.raw_value == 1.0
 
 
-def test_environment_adapter_uses_explicit_reward_inputs() -> None:
+def test_diagnostic_reward_uses_explicit_reward_inputs() -> None:
     valid_inputs = RawRewardIntervalInputs(
         interval_duration_hours=1.0,
         rooms=(_room(),),
@@ -500,19 +512,131 @@ def test_environment_adapter_uses_explicit_reward_inputs() -> None:
             ),
         ),
     )
-    calculator = create_reward_calculator(
-        lambda next_state, command, step_result: valid_inputs
-    )
+    raw = calculate_raw_reward_components(valid_inputs)
 
-    assert calculator(None, None, None) == pytest.approx(
+    assert calculate_reward(raw).reward == pytest.approx(
         -(0.0 + 0.5 * 0.3 + 0.0 + 1.0 / 2.0 * 0.1)
     )
 
 
-def test_environment_adapter_rejects_wrong_input_type() -> None:
-    calculator = create_reward_calculator(
-        lambda next_state, command, step_result: object()
+def test_diagnostic_reward_rejects_wrong_input_type() -> None:
+    with pytest.raises(TypeError, match="RawRewardIntervalInputs"):
+        calculate_raw_reward_components(object())  # type: ignore[arg-type]
+
+
+def test_simulator_reward_measurements_convert_without_fabrication() -> None:
+    transition = HVACTransition(
+        timestamp=BASE_TIME,
+        was_running=False,
+        is_running=True,
+    )
+    measurements = RewardIntervalMeasurements(
+        interval_duration_hours=1.0,
+        rooms=(
+            RoomIntervalMeasurements(
+                room_id="living",
+                measurements=(
+                    RoomMeasurement(
+                        duration_hours=1.0,
+                        occupied=True,
+                        asleep=False,
+                        indoor_temperature_c=24.0,
+                        light_on=False,
+                    ),
+                ),
+            ),
+        ),
+        variable_electricity_cost_cad=0.5,
+        hvac_units=(
+            HVACUnitMeasurements(
+                unit_id="living_hvac",
+                transitions=(transition,),
+            ),
+        ),
     )
 
-    with pytest.raises(TypeError, match="RawRewardIntervalInputs"):
-        calculator(None, None, None)
+    inputs = convert_simulator_reward_measurements(measurements)
+
+    assert inputs.interval_duration_hours == 1.0
+    assert inputs.rooms[0].room_id == "living"
+    assert inputs.rooms[0].measurements[0].duration_hours == 1.0
+    assert inputs.rooms[0].measurements[0].occupied is True
+    assert inputs.rooms[0].measurements[0].asleep is False
+    assert inputs.rooms[0].measurements[0].indoor_temperature_c == 24.0
+    assert inputs.rooms[0].measurements[0].light_on is False
+    assert inputs.variable_electricity_cost_cad == 0.5
+    assert inputs.hvac_units[0].unit_id == "living_hvac"
+    assert inputs.hvac_units[0].transitions[0].timestamp is BASE_TIME
+
+
+def test_simulator_reward_adapter_supports_empty_transition_tuple() -> None:
+    measurements = RewardIntervalMeasurements(
+        interval_duration_hours=1.0,
+        rooms=(
+            RoomIntervalMeasurements(
+                room_id="living",
+                measurements=(
+                    RoomMeasurement(
+                        duration_hours=1.0,
+                        occupied=True,
+                        asleep=False,
+                        indoor_temperature_c=21.0,
+                        light_on=True,
+                    ),
+                ),
+            ),
+        ),
+        variable_electricity_cost_cad=0.0,
+        hvac_units=(HVACUnitMeasurements("living_hvac", ()),),
+    )
+
+    inputs = convert_simulator_reward_measurements(measurements)
+
+    assert inputs.hvac_units[0].transitions == ()
+    assert calculate_equipment_switching(
+        EquipmentSwitchingInputs(hvac_units=inputs.hvac_units)
+    ) == 0.0
+
+
+def test_simulator_reward_input_builder_uses_step_measurements() -> None:
+    simulator = SmartHomeSimulator(
+        room_configs={
+            "living": RoomDynamicsConfig(2.0, 100000.0, 2000.0, 2000.0),
+            "bedroom": RoomDynamicsConfig(2.0, 100000.0, 2000.0, 2000.0),
+        },
+        schedule=HouseholdSchedule(
+            HouseholdScheduleConfig("working_weekday", "UTC")
+        ),
+        tariff=ElectricityTariff(rate_cad_per_kwh=0.2),
+        initial_timestamp=BASE_TIME,
+        initial_outdoor_temperature_c=5.0,
+        step_duration_minutes=15,
+    )
+    simulator.reset(seed=1)
+    step_result = simulator.step({})
+    info = step_result[4]
+
+    inputs = simulator_reward_input_builder(None, None, step_result)
+    raw = calculate_raw_reward_components(inputs)
+    reward = calculate_reward(raw).reward
+
+    assert raw.energy_cost == pytest.approx(
+        info["variable_electricity_cost_cad"]
+    )
+    assert raw.equipment_switching_penalty == 0.0
+    assert reward == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    "step_result",
+    (
+        {},
+        {"info": {}},
+        {"info": {"reward_measurements": object()}},
+    ),
+)
+def test_simulator_reward_input_builder_rejects_missing_or_invalid_data(
+    step_result: object,
+) -> None:
+    with pytest.raises((TypeError, RuntimeError)):
+        simulator_reward_input_builder(None, None, step_result)

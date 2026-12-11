@@ -1,0 +1,317 @@
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+import pytest
+from gymnasium import spaces
+from stable_baselines3.common.callbacks import CheckpointCallback
+
+from src.train import TrainingBlockedError
+from src.train.callbacks import EpisodeMetricsCallback
+from src.train.cli import main
+from src.train.offline_environment import create_environment
+from src.train.pipeline import PPOTrainingPipeline
+from src.train.ppo_config import PPOConfig_from_mapping, load_ppo_config
+from src.env.smart_home_env import SmartHomeEnv
+
+
+class TinyMultiDiscreteEnv(gym.Env[np.ndarray, np.ndarray]):
+    metadata = {"render_modes": []}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.observation_space = spaces.Box(
+            low=-1.0,
+            high=1.0,
+            shape=(23,),
+            dtype=np.float32,
+        )
+        self.action_space = spaces.MultiDiscrete([2, 4, 25, 2, 4, 25])
+
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: object | None = None,
+    ) -> tuple[np.ndarray, dict[str, object]]:
+        super().reset(seed=seed)
+        return np.zeros(23, dtype=np.float32), {}
+
+    def step(
+        self,
+        action: np.ndarray,
+    ) -> tuple[np.ndarray, float, bool, bool, dict[str, object]]:
+        del action
+        return (
+            np.zeros(23, dtype=np.float32),
+            0.0,
+            False,
+            False,
+            {},
+        )
+
+
+def _config_mapping(*, approved: bool, total_timesteps: int | None) -> dict[str, Any]:
+    return {
+        "ppo": {
+            "learning_rate": 0.0003,
+            "n_steps": 64,
+            "batch_size": 64,
+            "n_epochs": 2,
+            "gamma": 0.99,
+            "gae_lambda": 0.95,
+            "clip_range": 0.2,
+            "ent_coef": 0.0,
+            "vf_coef": 0.5,
+            "max_grad_norm": 0.5,
+            "use_sde": False,
+            "sde_sample_freq": 1,
+            "normalize_advantage": True,
+            "target_kl": None,
+            "seed": 42,
+            "device": "cpu",
+            "verbose": 0,
+            "action_nvec": [2, 4, 25, 2, 4, 25],
+            "total_timesteps": total_timesteps,
+        },
+        "checkpoint": {
+            "save_frequency": 64,
+            "save_path": "reports/checkpoints",
+            "name_prefix": "rl_model",
+        },
+        "mlflow": {
+            "tracking_uri": "sqlite:///./reports/mlflow.db",
+            "experiment_name": "test-cli",
+            "run_name": None,
+        },
+        "training_gate": {
+            "allow_training": approved,
+            "observation_approved": approved,
+            "reward_approved": approved,
+            "authoritative_simulator_approved": approved,
+            "public_command_contract_approved": False,
+            "episode_protocol_approved": approved,
+        },
+    }
+
+
+def _write_config(
+    path: Path,
+    *,
+    approved: bool,
+    total_timesteps: int | None,
+) -> None:
+    import yaml
+
+    path.write_text(
+        yaml.safe_dump(
+            _config_mapping(
+                approved=approved,
+                total_timesteps=total_timesteps,
+            ),
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+class _FakeMLflowRun:
+    instances: list["_FakeMLflowRun"] = []
+
+    def __init__(self, config: Any) -> None:
+        self.config = config
+        self.params: dict[str, Any] = {}
+        self.__class__.instances.append(self)
+
+    def __enter__(self) -> "_FakeMLflowRun":
+        return self
+
+    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> bool:
+        del exc_type, exc_value, traceback
+        return False
+
+    def log_params(self, params: dict[str, Any]) -> None:
+        self.params.update(params)
+
+
+def test_cli_runs_only_an_explicit_approved_configuration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "ppo.yaml"
+    final_model = tmp_path / "final_model"
+    _write_config(
+        config_path,
+        approved=True,
+        total_timesteps=None,
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr("src.train.cli.MLflowRun", _FakeMLflowRun)
+
+    def fake_train(
+        self: PPOTrainingPipeline,
+        *,
+        callbacks: list[Any] | None = None,
+    ) -> object:
+        captured["callbacks"] = callbacks
+        captured["total_timesteps"] = self.config.total_timesteps
+        captured["environment"] = self.env
+        return object()
+
+    def fake_save_model(
+        self: PPOTrainingPipeline,
+        path: str | Path,
+    ) -> Path:
+        del self
+        captured["final_model"] = Path(path)
+        return Path(path).with_suffix(".zip")
+
+    monkeypatch.setattr(PPOTrainingPipeline, "train", fake_train)
+    monkeypatch.setattr(PPOTrainingPipeline, "save_model", fake_save_model)
+
+    result = main(
+        [
+            "--config",
+            str(config_path),
+            "--env-factory",
+            "src.train.offline_environment:create_environment",
+            "--total-timesteps",
+            "3000",
+            "--final-model",
+            str(final_model),
+            "--run-name",
+            "smoke-test",
+        ]
+    )
+
+    assert result == 0
+    assert captured["total_timesteps"] == 3000
+    assert captured["final_model"] == final_model
+    assert isinstance(captured["environment"].env, SmartHomeEnv)
+    callbacks = captured["callbacks"]
+    assert len(callbacks) == 2
+    assert isinstance(callbacks[0], CheckpointCallback)
+    assert isinstance(callbacks[1], EpisodeMetricsCallback)
+    assert _FakeMLflowRun.instances[-1].config.mlflow.run_name == "smoke-test"
+    assert _FakeMLflowRun.instances[-1].params["ppo.total_timesteps"] == 3000
+
+
+def test_cli_blocks_unapproved_configuration_before_loading_factory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "ppo.yaml"
+    _write_config(
+        config_path,
+        approved=False,
+        total_timesteps=3000,
+    )
+
+    def unexpected_factory(module_name: str, attribute_name: str) -> Any:
+        del module_name, attribute_name
+        raise AssertionError("Factory must not load for an unapproved run")
+
+    monkeypatch.setattr(
+        "src.train.cli._load_environment_factory",
+        unexpected_factory,
+    )
+
+    with pytest.raises(TrainingBlockedError, match="unresolved approvals"):
+        main(
+            [
+                "--config",
+                str(config_path),
+                "--env-factory",
+                "approved_env:create_environment",
+                "--final-model",
+                str(tmp_path / "final_model"),
+            ]
+        )
+
+
+def test_cli_blocks_missing_finite_timestep(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "ppo.yaml"
+    _write_config(
+        config_path,
+        approved=True,
+        total_timesteps=None,
+    )
+
+    def unexpected_factory(module_name: str, attribute_name: str) -> Any:
+        del module_name, attribute_name
+        raise AssertionError("Factory must not load without finite timesteps")
+
+    monkeypatch.setattr(
+        "src.train.cli._load_environment_factory",
+        unexpected_factory,
+    )
+
+    with pytest.raises(TrainingBlockedError, match="total_timesteps"):
+        main(
+            [
+                "--config",
+                str(config_path),
+                "--env-factory",
+                "approved_env:create_environment",
+                "--final-model",
+                str(tmp_path / "final_model"),
+            ]
+        )
+
+
+def test_config_helpers_support_explicit_timestep_and_mlflow_params() -> None:
+    config = PPOConfig_from_mapping(
+        deepcopy(_config_mapping(approved=True, total_timesteps=None))
+    )
+
+    updated = config.with_total_timesteps(3000).with_mlflow_run_name(
+        "smoke-test"
+    )
+
+    assert updated.total_timesteps == 3000
+    assert updated.mlflow.run_name == "smoke-test"
+    assert updated.mlflow_params()["ppo.total_timesteps"] == 3000
+
+
+def test_authoritative_offline_factory_returns_compatible_environment() -> None:
+    environment = create_environment()
+    observation, reset_info = environment.reset(seed=42)
+    action = np.zeros(6, dtype=np.int64)
+    next_observation, reward, terminated, truncated, info = environment.step(
+        action
+    )
+
+    assert observation.shape == (23,)
+    assert next_observation.shape == (23,)
+    assert reset_info["seed"] == 42
+    assert reward < 0.0
+    assert terminated is False
+    assert truncated is False
+    assert info["reward_version"] == "reward-v1"
+    assert info["reward_measurements"].interval_duration_hours == 0.25
+
+
+def test_offline_training_configs_are_explicit_and_approved() -> None:
+    project_dir = Path(__file__).resolve().parents[1]
+    smoke = load_ppo_config(project_dir / "configs" / "ppo_smoke.yaml")
+    training = load_ppo_config(
+        project_dir / "configs" / "ppo_training.yaml"
+    )
+
+    assert smoke.total_timesteps == 3000
+    assert training.total_timesteps == 300000
+    for config in (smoke, training):
+        assert config.training_gate.allow_training is True
+        assert config.training_gate.observation_approved is True
+        assert config.training_gate.reward_approved is True
+        assert (
+            config.training_gate.authoritative_simulator_approved is True
+        )
+        assert config.training_gate.public_command_contract_approved is False
+        assert config.training_gate.episode_protocol_approved is True

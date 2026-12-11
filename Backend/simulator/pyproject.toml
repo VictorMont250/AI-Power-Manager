@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-power-manager-smart-home-simulator"
+version = "0.1.0"
+description = "Reusable smart-home simulator package"
+requires-python = ">=3.10"
+dependencies = [
+    "tzdata>=2024.1; platform_system == 'Windows'",
+]
+
+[tool.setuptools.packages.find]
+where = ["../.."]
+include = ["Backend.simulator"]
+namespaces = true

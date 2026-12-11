@@ -3,6 +3,15 @@
 from typing import Any, Mapping, Protocol
 
 
+SimulatorStepResult = tuple[
+    Any,
+    float,
+    bool,
+    bool,
+    Mapping[str, Any],
+]
+
+
 class AuthoritativeSimulator(Protocol):
     """Replaceable simulator interface used by SmartHomeEnv.
 
@@ -18,5 +27,5 @@ class AuthoritativeSimulator(Protocol):
     ) -> Any:
         ...
 
-    def step(self, command: Any) -> Any:
+    def step(self, command: Any) -> SimulatorStepResult:
         ...

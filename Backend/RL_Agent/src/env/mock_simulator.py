@@ -80,7 +80,17 @@ class MockSimulator:
         if options is not None and not isinstance(options, Mapping):
             raise TypeError("Mock simulator reset options must be a mapping")
         if options:
-            raise ValueError("The provisional mock does not support reset options")
+            unknown_options = set(options) - {"max_episode_steps"}
+            if unknown_options:
+                raise ValueError(
+                    "The provisional mock only supports max_episode_steps"
+                )
+            horizon = options["max_episode_steps"]
+            self._validate_positive_integer(
+                horizon,
+                "max_episode_steps",
+            )
+            self.max_episode_steps = int(horizon)
 
         if seed is not None:
             self._rng = np.random.default_rng(int(seed))

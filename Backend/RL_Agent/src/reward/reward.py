@@ -1,9 +1,7 @@
-"""Apply the MVP-approved reward aggregate to authoritative raw components.
+"""Diagnostic reward-v1 aggregate for authoritative raw components.
 
-The MVP approves the four component slots, weights, normalization scales, and
-no-clipping rule. It does not approve formulas for calculating the raw
-components. This module therefore accepts all four raw values explicitly and
-does not provide mock, API, comfort-band, tariff, or equipment-event defaults.
+The simulator owns scalar reward calculation. This module is retained for
+diagnostics/reporting and accepts all four raw values explicitly.
 """
 
 from dataclasses import dataclass
