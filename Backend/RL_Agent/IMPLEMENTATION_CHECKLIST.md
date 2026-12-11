@@ -14,7 +14,7 @@ reimplement its physical transitions.
   `__init__()`, `reset()`, `step()`, configurable observation/action/reward
   hooks, an initial simulator protocol, and YAML configuration loading.
 - [x] **Foundation validation with a fake simulator.** The project test suite
-  passed 92 tests, including Gymnasium `check_env()`, observation validation,
+  passed 139 tests, including Gymnasium `check_env()`, observation validation,
   sampled/invalid `MultiDiscrete` actions, reset/termination/truncation behavior,
   seed forwarding, mapper validation, and separation of the observation from
   simulator `info`.
@@ -137,16 +137,31 @@ confirmation that public validation accepts `action-space-v1` outputs.
 
 ## 4. Reward implementation — pending reward approval
 
-- [ ] Implement only the approved reward formula and version.
-- [ ] Calculate each approved component separately from authoritative
-  simulator outcomes using descriptive names for components and weights.
+- [x] Provide a standalone, testable reward aggregate that applies only the
+  MVP-approved weights, scales, four component slots, and no-clipping rule.
+- [x] Implement the proposed `reward-v1` raw component calculations for
+  time-weighted discomfort, lighting mismatch, authoritative variable cost,
+  and HVAC running-to-running start counting. These rules are pending team
+  approval and are not authoritative simulator measurements.
+- [ ] Approve the raw component formulas and reward version, and obtain
+  authoritative simulator measurements for them.
+- [ ] Connect the standalone aggregate to `SmartHomeEnv`; do not integrate it
+  until authoritative reward inputs and a reward version are approved.
+- [x] Add a fail-fast `SmartHomeEnv` reward callback adapter. The existing mock
+  cannot provide reward-v1 interval measurements, so no raw reward component
+  is claimed as integrated; the adapter raises instead of fabricating values.
+- [ ] Provide an authoritative simulator-specific input builder after the
+  Simulator/environment team confirms event schema, timestamps, HVAC unit IDs,
+  and measurement availability.
 - [ ] Keep training reward distinct from simulator state and evaluation
   metrics; do not train on unapproved comfort, energy, or safety assumptions.
 - [ ] Test component calculations, units, edge cases, and any approved
   invalid-action treatment.
 
-**Blocked by:** approved comfort/safety criteria, reward-relevant simulator
-outcomes, component definitions, and reward version.
+**Blocked by:** team approval of proposed comfort/safety, lighting, cost,
+equipment-start, and timing rules; authoritative simulator measurements;
+and reward version. The standalone module requires explicit interval data and
+intentionally supplies no mock/API defaults.
 
 ## 5. Authoritative simulator integration and environment validation
 

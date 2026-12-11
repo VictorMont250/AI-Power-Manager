@@ -8,6 +8,11 @@ from src.decode.action_decoder import ACTION_NVECS, HVAC_MODES, DecodedAction, d
 from src.env.mock_simulator import MockSimulator
 from src.env.observation_mapper import CONTINUOUS_FEATURES, ObservationMapper
 from src.env.smart_home_env import PROVISIONAL_NEUTRAL_REWARD, SmartHomeEnv
+from src.reward import (
+    MissingRewardMeasurementsError,
+    create_reward_calculator,
+    mock_reward_input_builder,
+)
 
 
 def _mapper() -> ObservationMapper:
@@ -226,3 +231,30 @@ def test_reward_calculator_remains_separate_from_mock_transition() -> None:
     assert reward == 1.25
     assert len(reward_inputs) == 1
     assert "reward" not in reward_inputs[0][2]
+
+
+def test_mock_reward_integration_fails_without_fabricating_inputs() -> None:
+    config: dict[str, Any] = {
+        "environment": {
+            "name": "SmartHomeEnv",
+            "version": "mock-test",
+            "observation_schema_version": "observation-v1",
+            "action_schema_version": "action-space-v1",
+            "reward_schema_version": "reward-v1-pending",
+            "max_episode_steps": 2,
+        },
+        "observation": {"size": 23, "low": -1_000_000.0, "high": 1_000_000.0},
+        "action": {"size": 1},
+    }
+    env = SmartHomeEnv(
+        config=config,
+        simulator=MockSimulator(max_episode_steps=2),
+        observation_builder=_mapper(),
+        action_translator=decode_action,
+        reward_calculator=create_reward_calculator(mock_reward_input_builder),
+        action_space=spaces.MultiDiscrete(list(ACTION_NVECS)),
+    )
+    env.reset(seed=9)
+
+    with pytest.raises(MissingRewardMeasurementsError, match="cannot supply"):
+        env.step(np.array([0, 0, 0, 0, 0, 0], dtype=np.int64))
