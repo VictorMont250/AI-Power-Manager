@@ -54,11 +54,16 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
             shape=(self.config.observation_size,),
             dtype=np.float32,
         )
-        self.action_space = (
-            action_space
-            if action_space is not None
-            else spaces.Discrete(self.config.action_size)
-        )
+        if action_space is not None:
+            self.action_space = action_space
+        elif self.config.action_space_type == "MultiDiscrete":
+            if self.config.action_nvec is None:
+                raise ValueError("MultiDiscrete configuration requires action.nvec")
+            self.action_space = spaces.MultiDiscrete(list(self.config.action_nvec))
+        else:
+            if self.config.action_size is None:
+                raise ValueError("Discrete configuration requires action.size")
+            self.action_space = spaces.Discrete(self.config.action_size)
 
         self._episode_steps = 0
         self._current_state: Any = None

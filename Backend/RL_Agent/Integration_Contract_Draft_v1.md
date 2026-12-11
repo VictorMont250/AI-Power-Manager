@@ -7,6 +7,14 @@ the SmartHome application.
 > This is an integration draft. Field names, data types, units, and
 > schema versions must be agreed upon by the team before implementation.
 
+> **Decision status:** MVP §4 approves the RL-internal
+> `action-space-v1` as `MultiDiscrete([2, 4, 25, 2, 4, 25])`, with
+> 16–28 °C setpoints in 0.5 °C increments. This draft's public-command
+> examples and proposed 1 °C increment are not approvals of the public
+> command contract. HVAC target requiredness, off-mode serialization,
+> changed-only/no-op semantics, and duplicate/conflicting-command handling
+> still require Backend and Simulator/environment confirmation.
+
 ## 1. Agent responsibility
 
 The RL agent recommends actions for the lighting and HVAC systems in two
@@ -178,14 +186,24 @@ and requested setting.
 
   Field       Type     Allowed values / meaning
   ----------- -------- ------------------------------------
-  `type`      String   `set_hvac`
-  `room`      String   `living` or `bedroom`
-  `mode`      String   `off`, `heat`, `cool`, or `auto`
-  `targetC`   Number   Requested target temperature in °C
+  `type`      String   Draft value: `set_hvac`
+  `room`      String   Draft values: `living` or `bedroom`
+  `mode`      String   Draft values: `off`, `heat`, `cool`, or `auto`
+  `targetC`   Number   Proposed target in °C; requiredness by mode is OPEN
 
-The proposed setpoint range is 16--28 °C in 1 °C increments. This
-remains an open decision and must be finalized before the action schema
-is frozen.
+This draft proposes 16--28 °C in 1 °C increments. It is not the approved
+internal action grid, which is 16--28 °C in 0.5 °C increments. Backend and
+Simulator/environment must confirm public validation and simulator acceptance
+before public integration.
+
+For alignment with the decoder, the proposed public v1 behavior is that
+`heat`, `cool`, and `auto` require `targetC`; `off` omits `targetC` rather than
+sending `null`. The complete requested state plus changed-only commands and
+empty-list no-op are also proposed. Duplicate/conflicting commands for the
+same room/control should be rejected atomically rather than resolved by order.
+These are proposals, not decisions established by this draft or current API
+behavior; Backend and Simulator/environment must approve them. The MVP's
+atomic rejection of invalid commands is a requirement.
 
 ### 3.2 Complete example response
 
@@ -212,24 +230,26 @@ is frozen.
     {
       "type": "set_hvac",
       "room": "living",
-      "mode": "off",
-      "targetC": 20.0
+      "mode": "off"
     }
   ]
 }
 ```
 
-This illustrates the output format only. It does not guarantee that the
-agent will choose these actions for the example input.
+This illustrates draft output formatting only. Omitting `targetC` for `off`
+matches the current RL decoder and API acceptance, but remains a public
+contract proposal pending owner approval. It does not guarantee that the agent
+will choose these actions for the example input.
 
 ### 3.3 Output behavior and responsibilities
 
 -   The agent produces recommendations; it does not confirm that a
     device has executed them.
 -   The backend validates commands before applying them.
--   The backend/environment enforces safety constraints, including
-    actuator limits, HVAC minimum on/off times, and temperature safety
-    limits.
+-   The Simulator/environment owns and enforces physical safety constraints;
+    Backend validates public commands and routes accepted commands to it.
+    Any actuator limits or HVAC minimum on/off times beyond the MVP-approved
+    15 °C indoor minimum require Simulator/environment confirmation.
 -   Invalid commands must be rejected and logged, not silently converted
     into different commands.
 -   The raw model action and decoded commands should both be retained

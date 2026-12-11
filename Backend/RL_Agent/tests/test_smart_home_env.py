@@ -1,3 +1,4 @@
+import gymnasium as gym
 import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
@@ -59,7 +60,34 @@ def test_load_default_environment_config() -> None:
 
     assert config.name == "SmartHomeEnv"
     assert config.observation_size == 1
-    assert config.action_size == 1
+    assert config.action_space_type == "MultiDiscrete"
+    assert config.action_nvec == (2, 4, 25, 2, 4, 25)
+    assert config.action_size is None
+
+
+def test_default_environment_uses_action_space_v1() -> None:
+    env = SmartHomeEnv()
+
+    assert isinstance(env.action_space, gym.spaces.MultiDiscrete)
+    np.testing.assert_array_equal(env.action_space.nvec, [2, 4, 25, 2, 4, 25])
+
+
+def test_multidiscrete_config_rejects_invalid_dimensions() -> None:
+    data = {
+        "environment": {
+            "name": "SmartHomeEnv",
+            "version": "test",
+            "observation_schema_version": "test-observation",
+            "action_schema_version": "action-space-v1",
+            "reward_schema_version": "test-reward",
+            "max_episode_steps": 1,
+        },
+        "observation": {"size": 1},
+        "action": {"type": "MultiDiscrete", "nvec": [2, 0]},
+    }
+
+    with pytest.raises(ValueError, match="action.nvec values must be positive"):
+        EnvironmentConfig.from_mapping(data)
 
 
 def test_config_rejects_invalid_limits() -> None:
@@ -90,15 +118,16 @@ def test_reset_and_step_lifecycle_with_authoritative_simulator_interface() -> No
     assert info["seed"] == 42
     assert simulator.reset_calls == [(42, {"scenario": "test"})]
 
-    next_observation, reward, terminated, truncated, step_info = env.step(0)
+    action = env.action_space.sample()
+    next_observation, reward, terminated, truncated, step_info = env.step(action)
     assert next_observation.shape == (1,)
     assert next_observation[0] == pytest.approx(21.0)
     assert reward == 0.0
     assert terminated is False
     assert truncated is False
-    assert step_info["raw_action"] == 0
-    assert step_info["translated_command"] == 0
-    assert simulator.step_calls == [0]
+    np.testing.assert_array_equal(step_info["raw_action"], action)
+    np.testing.assert_array_equal(step_info["translated_command"], action)
+    np.testing.assert_array_equal(simulator.step_calls[0], action)
 
     env.close()
 
@@ -155,12 +184,12 @@ def test_sampled_and_invalid_actions() -> None:
 
     sampled_action = env.action_space.sample()
     _, _, _, _, info = env.step(sampled_action)
-    assert simulator.step_calls == [sampled_action]
-    assert info["raw_action"] == sampled_action
+    np.testing.assert_array_equal(simulator.step_calls[0], sampled_action)
+    np.testing.assert_array_equal(info["raw_action"], sampled_action)
 
     with pytest.raises(ValueError, match="outside the temporary Gymnasium action"):
         env.step(1)
-    assert simulator.step_calls == [sampled_action]
+    assert len(simulator.step_calls) == 1
 
 
 def test_observation_shape_dtype_finiteness_and_bounds() -> None:
@@ -193,7 +222,9 @@ def test_simulator_termination_and_episode_horizon() -> None:
         simulator=FakeSimulator(terminated=True)
     )
     simulator_terminated.reset()
-    _, _, terminated, truncated, _ = simulator_terminated.step(0)
+    _, _, terminated, truncated, _ = simulator_terminated.step(
+        simulator_terminated.action_space.sample()
+    )
     assert terminated is True
     assert truncated is False
 
@@ -238,7 +269,7 @@ def test_observation_does_not_include_simulator_info_metadata() -> None:
     env = SmartHomeEnv(simulator=simulator)
 
     observation, reset_info = env.reset()
-    next_observation, _, _, _, step_info = env.step(0)
+    next_observation, _, _, _, step_info = env.step(env.action_space.sample())
 
     np.testing.assert_array_equal(observation, np.array([20.0], dtype=np.float32))
     np.testing.assert_array_equal(

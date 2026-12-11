@@ -49,11 +49,53 @@ send a new inference request for every simulation step.
 | Evaluation | Run a frozen policy in one evaluation environment per run; use matched conditions for policy comparisons; save manifests, metrics, and trajectories, including partial results on failure. |
 | Backend | Validate and version shared contracts; ingest/index run manifests; provide run and artifact retrieval; own demo/evaluation sessions and invoke the policy adapter and simulator internally. |
 | Frontend | Start, pause, resume, or stop a demo session; receive/present session updates and browse run data. Do not call the policy once per simulator step. |
-| Simulator/environment | Own occupancy schedules, state transitions, thermostat behavior, safety constraints, energy use, reward-relevant outcomes, and recorded next state. It must not be reimplemented by the frontend. |
+| Simulator/environment | Own and maintain the authoritative simulator implementation, occupancy schedules, state transitions, thermostat behavior, safety constraints, energy use, reward, and recorded next state. It must not be reimplemented by Training, Backend, or Frontend. |
 
 The approved minimum indoor-temperature safety limit is **15 °C** for occupied,
 sleeping, unoccupied, and whole-house-away scenarios. This is a simulator safety
 constraint, not a comfort target or a training reward component.
+
+### Authoritative simulator boundary
+
+The Simulator/environment team owns and maintains the authoritative simulator
+and its versioned interface. Backend owns public command validation and
+session orchestration. Training adapts the interface to Gymnasium; it must not
+reimplement simulator transitions.
+
+The required interface shape is:
+
+```text
+reset(*, seed: int | None = None, options: Mapping[str, object] | None = None)
+    -> tuple[HouseStateV1, Mapping[str, object]]
+
+step(validated_commands: list[public command objects])
+    -> tuple[HouseStateV1, float, bool, bool, Mapping[str, object]]
+```
+
+The `step` result fields, in order, are the complete next state,
+simulator-determined scalar reward, `terminated`, `truncated`, and diagnostic
+info. `terminated` reports a simulator-defined terminal condition;
+`truncated` reports an externally imposed episode cutoff (for example, an
+approved time/step horizon). Exact terminal conditions and horizon ownership
+must be confirmed before integration.
+
+Backend validates commands before calling `step`. If any command is invalid,
+reject the complete action atomically, apply none, leave simulator state/time
+unchanged, record structured validation errors, and produce no transition
+reward. Reset/step failures must be surfaced explicitly; implementations must
+not silently coerce invalid input or return success-shaped fallback data.
+At the simulator library boundary, reset/step failures must raise an explicit
+error (or use an explicitly agreed typed RPC error); they must not be converted
+to a normal transition result. Concrete error types and rollback guarantees
+for failures after partial simulator work remain for Simulator/environment
+confirmation.
+
+This defines the required boundary, not a claim that the authoritative
+implementation already exists. Simulator/environment and Backend must still
+confirm the maintained implementation/package, concrete public command and
+info schemas, reset-option/scenario behavior, simulation cadence, terminal
+conditions, truncation/horizon ownership, and failure/rollback semantics if a
+step fails after partial internal work.
 
 ## 3. Shared state and observation contract
 
@@ -184,18 +226,31 @@ The policy may control only room lighting and HVAC. It must not directly set
 indoor/outdoor temperature, time, occupancy, energy consumption, bills, or
 comfort scores.
 
-**Proposed PPO-friendly action encoding:** a discrete light state, HVAC mode,
-and setpoint choice for each room. One possible implementation is a
-`MultiDiscrete` action with light on/off, HVAC mode `off | heat | cool | auto`,
-and a discretized setpoint range. The exact setpoint range, increment, and
-whether this encoding is supported by the selected PPO implementation are
-**OPEN** and must be approved before training.
+**Approved RL-internal encoding: `action-space-v1`.** Use Gymnasium
+`MultiDiscrete([2, 4, 25, 2, 4, 25])`, in this fixed order:
+`[living_light, living_hvac_mode, living_setpoint, bedroom_light,
+bedroom_hvac_mode, bedroom_setpoint]`.
 
-The policy-facing action may use an implementation-specific encoding. The
-backend-facing decision uses the proposed `policy-decision-v1` shape below.
+| Component | Approved integer mapping |
+|---|---|
+| Lighting | `0 = off`, `1 = on` |
+| HVAC mode | `0 = off`, `1 = heat`, `2 = cool`, `3 = auto` |
+| Setpoint index `i` | `16.0 + 0.5 * i` °C for `i = 0..24` (16–28 °C inclusive) |
+
+This is the PPO-internal representation, not the public command schema.
+When the internal HVAC mode is `off`, ignore the setpoint component and decode
+the requested target as `None`. Stable-Baselines3 PPO 2.9.2 was smoke-tested
+with this exact space. Public room identifiers, command fields, target
+requiredness, and command-update behavior still require the confirmations
+below.
+
+The policy-facing PPO action uses the approved RL-internal `action-space-v1`
+encoding above. It is not the backend-facing decision. The latter uses the
+proposed `policy-decision-v1` shape below.
 `requestedState` is the complete desired control state; `commands` contains
 only changes from the current state. Therefore, an empty command list means no
-device changes are needed.
+device changes are needed. This complete-state/changed-only convention remains
+a public-contract proposal until Backend and Simulator/environment approve it.
 
 ```json
 {
@@ -232,6 +287,36 @@ backend applies validated commands through the simulator and can return a
 `demo-step-v1` result containing the decision and the next
 `house-state-v1` state. The policy response itself does not claim that a
 command was applied.
+
+### Public HVAC target and command-update decisions
+
+The proposed public v1 mapping aligned with `action-space-v1` is:
+
+| HVAC mode | Proposed public `targetC` behavior |
+|---|---|
+| `heat`, `cool`, `auto` | Required; value is selected from 16–28 °C in 0.5 °C increments |
+| `off` | Omitted from the command and `requestedState`; do not serialize JSON `null` |
+
+This is a proposal, not a confirmed Backend/Simulator agreement. It follows
+the current decoder's active-mode target and off-mode omission. The API
+prototype allows target omission for all modes, accepts 16–28 °C without
+enforcing an increment, and rejects JSON `null`; the integration draft shows a
+numeric target for every mode and proposes 1 °C increments. Backend and
+Simulator/environment must explicitly confirm target requiredness,
+serialization, and validation before public integration. If they retain the
+API's optional-active-target behavior, the public adapter must document how it
+represents the internal selected target without silently dropping it.
+
+The public complete-`requestedState` plus changed-only-`commands` convention
+and empty-list no-op are proposals from this MVP, not yet approved cross-team
+semantics. The decoder emits at most one command for each room/control. The
+API prototype currently overwrites earlier repeated commands for the same
+control; that is observed prototype behavior, not an approved conflict rule.
+Proposed public v1 handling is to reject duplicate commands for the same
+room/control as a conflict, reject the complete action atomically, and never
+use order-dependent last-command-wins behavior. Backend and
+Simulator/environment must approve this policy and define idempotency before
+it becomes binding.
 
 ### Proposed batched inference contract
 
@@ -294,8 +379,8 @@ sufficient.
 
 Requirements:
 
-- The backend/environment validates room IDs, command types, HVAC modes, and
-  target bounds. If any command in an action is invalid, reject the entire
+- Backend validates public room IDs, command types, HVAC modes, and target
+  bounds. If any command in an action is invalid, reject the entire
   action atomically before stepping the simulator: apply none of its commands,
   leave simulator state and time unchanged, and record structured validation
   errors. Do not silently coerce invalid input. No simulator transition or
@@ -308,8 +393,8 @@ Requirements:
 - Every decision record links the input observation, raw policy action,
   decoded commands, validation result, and resulting state.
 - The complete-desired-state plus changed-commands convention above is
-  proposed for v1. The team must approve it and document idempotency and
-  duplicate/conflicting-command handling.
+  proposed for v1. Backend and Simulator/environment must approve it and
+  document idempotency and duplicate/conflicting-command handling.
 
 ## 5. Training release and run archive
 
@@ -328,8 +413,8 @@ separate invalid-action reward penalty.
 ### Proposed training reward structure
 
 The following is a proposed structure for translating approved training
-criteria into a scalar reward. The normalization reference scales below are
-approved. Component calculations and weights remain open:
+criteria into a scalar reward. The normalization reference scales and initial
+weights below are approved; component calculations remain open:
 
 ```text
 reward_t = -(
@@ -517,9 +602,15 @@ not by itself a performance target or an evaluation success threshold.
 
 ## 10. Decisions required before baseline training
 
-1. Canonical room IDs, observation/action/command schemas, units, and versions.
-2. Simulation time step and authoritative simulator ownership/interface.
-3. HVAC target range, increments, action encoding, and command update semantics.
+1. Canonical public room IDs and public state/command schemas, units, and
+   versions. The RL-internal `action-space-v1` is approved in section 4.
+2. Simulation time step and the concrete authoritative reset/step interface.
+   Simulator ownership is assigned in section 2; Simulator/environment and
+   Backend must confirm and deliver the maintained implementation.
+3. Public HVAC target bounds/increments and target requiredness by mode, plus
+   command-update semantics, idempotency, and duplicate/conflicting-command
+   handling. Internal encoding and its 16–28 °C / 0.5 °C grid are approved in
+   section 4; public validation must be confirmed compatible with them.
 4. Profile assignment/version ownership, observation visibility of planned
    arrivals/departures and awake/asleep status, and seeded profile variation.
    Extending simulator-owned profiles with occupant activity, the wake/sleep
@@ -535,8 +626,9 @@ not by itself a performance target or an evaluation success threshold.
 
 ## 11. Suggested delivery sequence
 
-1. **Contract alignment:** approve the shared state/action/command schemas and
-   simulator boundary; mark remaining decisions open.
+1. **Contract alignment:** use the approved internal `action-space-v1`;
+   approve shared state/public-command schemas and confirm the authoritative
+   simulator boundary; record remaining decisions as open.
 2. **Training vertical slice:** implement the shared simulator interface,
    train a small parallel PPO baseline, archive all attempts, and publish one
    reproducible policy release.

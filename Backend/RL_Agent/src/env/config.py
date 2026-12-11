@@ -1,6 +1,7 @@
 """Environment configuration loading and validation."""
 
 from dataclasses import dataclass
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -16,7 +17,9 @@ class EnvironmentConfig:
     reward_schema_version: str
     max_episode_steps: int
     observation_size: int
-    action_size: int
+    action_space_type: str
+    action_size: int | None
+    action_nvec: tuple[int, ...] | None
     observation_low: float
     observation_high: float
 
@@ -31,14 +34,39 @@ class EnvironmentConfig:
 
         max_episode_steps = int(environment["max_episode_steps"])
         observation_size = int(observation["size"])
-        action_size = int(action["size"])
+        action_space_type = str(action.get("type", "Discrete"))
+        action_size: int | None = None
+        action_nvec: tuple[int, ...] | None = None
+        if action_space_type == "MultiDiscrete":
+            raw_nvec = action.get("nvec")
+            if not isinstance(raw_nvec, (list, tuple)) or not raw_nvec:
+                raise ValueError(
+                    "action.nvec must be a non-empty list for MultiDiscrete"
+                )
+            if any(
+                isinstance(value, bool) or not isinstance(value, Integral)
+                for value in raw_nvec
+            ):
+                raise ValueError("action.nvec values must be positive integers")
+            action_nvec = tuple(int(value) for value in raw_nvec)
+            if any(value < 1 for value in action_nvec):
+                raise ValueError("action.nvec values must be positive integers")
+        elif action_space_type == "Discrete":
+            if "nvec" in action:
+                raise ValueError("action.nvec requires action.type MultiDiscrete")
+            action_size = int(action["size"])
+        else:
+            raise ValueError(
+                "action.type must be either 'Discrete' or 'MultiDiscrete'"
+            )
+
         observation_low = float(observation.get("low", -1_000_000.0))
         observation_high = float(observation.get("high", 1_000_000.0))
         if max_episode_steps < 1:
             raise ValueError("environment.max_episode_steps must be at least 1")
         if observation_size < 1:
             raise ValueError("observation.size must be at least 1")
-        if action_size < 1:
+        if action_size is not None and action_size < 1:
             raise ValueError("action.size must be at least 1")
         if observation_low >= observation_high:
             raise ValueError("observation.low must be less than observation.high")
@@ -51,7 +79,9 @@ class EnvironmentConfig:
             reward_schema_version=str(environment["reward_schema_version"]),
             max_episode_steps=max_episode_steps,
             observation_size=observation_size,
+            action_space_type=action_space_type,
             action_size=action_size,
+            action_nvec=action_nvec,
             observation_low=observation_low,
             observation_high=observation_high,
         )

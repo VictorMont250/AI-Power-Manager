@@ -14,17 +14,16 @@ reimplement its physical transitions.
   `__init__()`, `reset()`, `step()`, configurable observation/action/reward
   hooks, an initial simulator protocol, and YAML configuration loading.
 - [x] **Foundation validation with a fake simulator.** The project test suite
-  passed 64 tests, including Gymnasium `check_env()`, observation validation,
-  sampled/invalid placeholder actions, reset/termination/truncation behavior,
+  passed 92 tests, including Gymnasium `check_env()`, observation validation,
+  sampled/invalid `MultiDiscrete` actions, reset/termination/truncation behavior,
   seed forwarding, mapper validation, and separation of the observation from
   simulator `info`.
 - [ ] **Not yet an operational smart-home environment.** The default
   observation is a one-element `float32` vector; the default action space is
-  `Discrete(1)`; the default action translator is identity; and no authoritative
-  simulator implementation is connected. An explicitly configured development
-  environment can use the mock, `ObservationMapper`, action decoder, and
-  `action-space-v1`; this remains provisional and is not an authoritative
-  training integration.
+  the approved internal `action-space-v1` `MultiDiscrete`; the default action
+  translator is identity; and no authoritative simulator implementation is
+  connected. The mock, `ObservationMapper`, and action decoder still require
+  explicit injection for development integration.
 
 ## 0. Contract alignment — prerequisite
 
@@ -32,17 +31,22 @@ reimplement its physical transitions.
   Simulator/environment owners: agree the versioned `house-state-v1` fields,
   canonical room IDs, units, types, optionality, timestamp/time-step fields,
   and whether electricity price is policy-visible.
-- [ ] **Approve the simulator boundary.** Simulator/environment and Backend:
-  document the authoritative `reset`/`step` contract, including seed and
-  scenario handling, action input, returned state and reward-relevant
-  outcomes, termination/truncation, and error behavior.
+- [ ] **Confirm and deliver the simulator boundary.** MVP §2 now specifies
+  `reset(seed, options) -> (HouseStateV1, reset_info)` and
+  `step(validated_commands) -> (next_state, reward, terminated, truncated,
+  step_info)`. Simulator/environment and Backend must confirm the maintained
+  implementation, concrete command/info types, scenario options, cadence,
+  terminal conditions, horizon ownership, and failure/rollback semantics.
 - [ ] **Approve simulation cadence.** Simulator/environment and Backend:
   confirm the discrete time step and whether each environment step advances
   exactly one interval.
-- [ ] **Approve policy actions and public command behavior.** Backend and
-  Simulator/environment: confirm allowed lighting/HVAC controls, mode rules,
-  setpoint range/increment, complete desired-state versus changed-command
-  semantics, and handling of duplicate/conflicting commands.
+- [x] **Approve internal policy action encoding.** MVP §4 approves
+  `action-space-v1`: `MultiDiscrete([2, 4, 25, 2, 4, 25])`, explicit light/HVAC
+  mappings, and 16–28 °C setpoints in 0.5 °C increments.
+- [ ] **Finalize public command behavior.** Backend and Simulator/environment:
+  confirm public room IDs and target validation/requiredness, off-mode target
+  serialization, complete-state/changed-only and no-op semantics, and
+  duplicate/conflict/idempotency behavior.
 - [ ] **Implement occupancy profiles and finalize policy visibility.**
   Simulator/environment and Backend: implement the approved room-occupancy
   and wake/sleep schedules in versioned profiles. Define profile assignment,
@@ -52,11 +56,9 @@ reimplement its physical transitions.
   Simulator/environment: specify applicable comfort bands and absolute safety
   limits; the simulator implements and enforces physical safety constraints.
 - [ ] **Approve reward criteria.** Project decision-makers, informed by
-  Simulator/environment outcomes: define component calculations,
-  invalid-action treatment, and a reward version. The normalization scales,
-  division by those scales, initial weights, and no-clipping behavior are
-  approved: discomfort 1.0, energy cost 0.3, lighting 0.5, and equipment
-  switching 0.1.
+  Simulator/environment: define component calculations, invalid-action
+  treatment, and reward version. MVP assigns the scalar reward to the
+  simulator; approved scales/weights do not define component calculations.
 - [ ] **Resolve development-training permission.** Evaluation and project
   decision-makers: clarify whether an explicitly development-only PPO run may
   precede final evaluation decisions, and how it is separated from formal
@@ -69,11 +71,15 @@ reimplement its physical transitions.
 - [x] Test a complete opt-in development episode with
   `MockSimulator`, `ObservationMapper`, `decode_action`, and the documented
   `MultiDiscrete` action space through the existing injection points.
+- [x] Make the default Gymnasium action space config-backed
+  `action-space-v1` `MultiDiscrete([2, 4, 25, 2, 4, 25])`; retain explicit
+  overrides for tests and alternative configurations.
 - [x] Load and validate environment settings from
   [`configs/smart_home.yaml`](./configs/smart_home.yaml).
 - [x] Test the Gymnasium API using a deterministic fake simulator.
-- [ ] Replace placeholder observation/action dimensions and bounds only after
-  their contracts are approved.
+- [ ] Replace placeholder observation dimensions and bounds only after their
+  contracts are approved; confirm the public validator/simulator accepts the
+  approved internal action grid before training.
 - [ ] Re-run API and lifecycle validation against the authoritative simulator
   once its interface and implementation are available.
 
@@ -120,13 +126,14 @@ alignment.
 - [ ] During initial development training, fail the attempt explicitly for an
   invalid PPO action or failed decode/validation; verify the simulator does not
   step and the raw action/error are recorded.
-- [ ] Produce the complete requested control state and only changed-control
-  commands if that proposed convention is approved.
-- [ ] Test every room/control, valid boundaries, invalid values, no-op
-  commands, and duplicate/conflicting command behavior.
+- [x] Produce the complete internal requested state and only changed-control
+  command proposal; no-op actions yield no commands. This does not approve the
+  public `policy-decision-v1` update convention.
+- [ ] Confirm and test public target requirements/serialization and the
+  approved duplicate/conflicting-command policy.
 
-**Blocked by:** approved action encoding, command schema, HVAC constraints,
-setpoint range/increment, and command-update semantics.
+**Blocked by:** public command schema/semantics and Backend/Simulator
+confirmation that public validation accepts `action-space-v1` outputs.
 
 ## 4. Reward implementation — pending reward approval
 
@@ -148,8 +155,9 @@ outcomes, component definitions, and reward version.
   Gymnasium and observation-mapper development. Its interface and assumptions
   are not authoritative and do not satisfy simulator integration.
 - [ ] Obtain the shared simulator implementation/package and its maintained,
-  versioned interface. The current `AuthoritativeSimulator` protocol is only
-  an initial connection point, not confirmation of the final contract.
+  versioned interface conforming to MVP §2. The current
+  `AuthoritativeSimulator` protocol is only an initial connection point, not
+  confirmation of the final contract.
 - [ ] Connect `SmartHomeEnv` to the shared simulator; do not duplicate
   transitions, occupancy schedules, thermostat/device dynamics, energy use,
   or safety rules in the RL Agent.
@@ -163,10 +171,18 @@ outcomes, component definitions, and reward version.
   evaluation, and backend demo sessions.
 
 **Blocked by:** Simulator/environment delivery of the authoritative
-implementation and the approved reset/step/time-step contract.
+implementation and Backend/Simulator confirmation of concrete reset/step
+types, cadence, termination/truncation, and failure semantics.
 
 ## 6. PPO training — do not start with the current placeholders
 
+- [x] Provide PPO 2.9.2 configuration loading and validation for the approved
+  `action-space-v1` dimensions.
+- [x] Provide checkpoint callbacks and save/load interfaces for PPO models.
+- [x] Provide an episode metrics callback and MLflow run/artifact scaffolding.
+- [x] Preserve a hard training gate that refuses PPO runs until observation,
+  reward, simulator, public-command, episode, and explicit training approvals
+  are all enabled.
 - [ ] Confirm training inputs are approved and simulator-backed: observation
   mapper, action decoder, reward implementation, occupancy/scenario setup,
   safety behavior, and reproducible episode lifecycle.
@@ -221,9 +237,10 @@ backend work also depends on agreed run/artifact and session boundaries.
 
 ## Training gate
 
-**Do not begin useful PPO training with the current one-action placeholder and
-fake simulator.** Training becomes meaningful only after the policy observes
-approved features, selects approved lighting/HVAC controls, receives an
-approved reward, and changes state through the authoritative simulator.
+**Do not begin PPO training with the default placeholder observation, mock
+simulator, or provisional reward path.** Internal action-space-v1 is approved,
+but training still requires approved observations, a public command contract
+accepted by the authoritative simulator, authoritative simulator/reward
+integration, and a reproducible episode protocol.
 Formal baseline/evaluation claims additionally require the approved evaluation
 protocol.

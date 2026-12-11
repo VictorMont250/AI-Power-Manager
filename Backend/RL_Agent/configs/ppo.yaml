@@ -1,0 +1,40 @@
+ppo:
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 64
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.0
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  use_sde: false
+  sde_sample_freq: 1
+  normalize_advantage: true
+  target_kl: null
+  seed: null
+  device: "auto"
+  verbose: 0
+  action_nvec: [2, 4, 25, 2, 4, 25]
+  # No authoritative total-timestep decision is made here.
+  total_timesteps: null
+
+checkpoint:
+  save_frequency: 2048
+  save_path: "reports/checkpoints"
+  name_prefix: "rl_model"
+
+mlflow:
+  tracking_uri: "sqlite:///./reports/mlflow.db"
+  experiment_name: "smart-home-rl-development"
+  run_name: null
+
+# All gates are false until the documented MVP and cross-team dependencies pass.
+training_gate:
+  allow_training: false
+  observation_approved: false
+  reward_approved: false
+  authoritative_simulator_approved: false
+  public_command_contract_approved: false
+  episode_protocol_approved: false
