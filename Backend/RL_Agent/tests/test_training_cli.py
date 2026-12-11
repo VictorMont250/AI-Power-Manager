@@ -136,6 +136,12 @@ class _FakeMLflowRun:
     def log_params(self, params: dict[str, Any]) -> None:
         self.params.update(params)
 
+    def log_artifact(self, file_path: str | Path) -> None:
+        self.params["final_model"] = Path(file_path)
+
+    def log_artifacts(self, directory: str | Path) -> None:
+        self.params["checkpoint_directory"] = Path(directory)
+
 
 def test_cli_runs_only_an_explicit_approved_configuration(
     tmp_path: Path,
@@ -198,6 +204,9 @@ def test_cli_runs_only_an_explicit_approved_configuration(
     assert isinstance(callbacks[1], EpisodeMetricsCallback)
     assert _FakeMLflowRun.instances[-1].config.mlflow.run_name == "smoke-test"
     assert _FakeMLflowRun.instances[-1].params["ppo.total_timesteps"] == 3000
+    assert _FakeMLflowRun.instances[-1].params["final_model"] == (
+        final_model.with_suffix(".zip")
+    )
 
 
 def test_cli_blocks_unapproved_configuration_before_loading_factory(
@@ -344,6 +353,12 @@ def test_offline_training_configs_are_explicit_and_approved() -> None:
 
     assert smoke.total_timesteps == 3000
     assert training.total_timesteps == 300000
+    assert smoke.n_steps == 1000
+    assert training.n_steps == 1000
+    assert smoke.checkpoint.save_frequency == 1000
+    assert training.checkpoint.save_frequency == 10000
+    assert smoke.total_timesteps % smoke.n_steps == 0
+    assert training.total_timesteps % training.n_steps == 0
     for config in (smoke, training):
         assert config.training_gate.allow_training is True
         assert config.training_gate.observation_approved is True

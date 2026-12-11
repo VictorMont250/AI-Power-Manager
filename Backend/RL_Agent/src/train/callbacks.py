@@ -1,6 +1,6 @@
 """Stable-Baselines3 callbacks for checkpointing and experiment metrics."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
@@ -23,7 +23,7 @@ class EpisodeMetricsCallback(BaseCallback):
     def _on_step(self) -> bool:
         dones = self.locals.get("dones")
         infos = self.locals.get("infos")
-        if not isinstance(dones, (list, tuple)):
+        if not isinstance(dones, Iterable):
             return True
         if not isinstance(infos, (list, tuple)):
             return True
