@@ -11,6 +11,7 @@ from .dynamics import (
     RoomDynamicsConfig,
     RoomThermalState,
     advance_room_temperature,
+    calculate_emergency_heating,
     calculate_hvac_running,
 )
 from .energy import (
@@ -27,6 +28,7 @@ from .measurements import (
 )
 from .schedules import HouseholdSchedule
 from .state import HVACMode, HVACState, HouseState, RoomState
+from .reward import REWARD_VERSION, calculate_reward_v1
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class SmartHomeSimulator:
         lighting_power_watts: float = 10.0,
         initial_room_temperature_c: float = 20.0,
         initial_hvac_target_temperature_c: float = 20.0,
+        max_episode_steps: int = 100,
     ) -> None:
         if not isinstance(room_configs, dict) or not room_configs:
             raise ValueError("At least one room configuration is required")
@@ -85,6 +88,14 @@ class SmartHomeSimulator:
             _validate_finite_number(value, name)
         if hvac_power_watts < 0 or lighting_power_watts < 0:
             raise ValueError("Equipment power cannot be negative")
+        if (
+            isinstance(max_episode_steps, bool)
+            or not isinstance(max_episode_steps, int)
+            or max_episode_steps <= 0
+        ):
+            raise ValueError(
+                "max_episode_steps must be a positive integer"
+            )
 
         for room_id, config in room_configs.items():
             if not isinstance(room_id, str) or not room_id.strip():
@@ -108,6 +119,9 @@ class SmartHomeSimulator:
         self.initial_hvac_target_temperature_c = float(
             initial_hvac_target_temperature_c
         )
+        self._configured_max_episode_steps = max_episode_steps
+        self.max_episode_steps = max_episode_steps
+        self._episode_steps = 0
         self.state: HouseState | None = None
         self.thermal_states: dict[str, RoomThermalState] = {}
 
@@ -126,9 +140,25 @@ class SmartHomeSimulator:
         if options is not None and not isinstance(options, Mapping):
             raise TypeError("options must be a mapping or None")
         if options:
-            raise ValueError(
-                "The simulator reset currently supports no options"
-            )
+            unknown_options = set(options) - {"max_episode_steps"}
+            if unknown_options:
+                raise ValueError(
+                    "Unsupported reset options: "
+                    + ", ".join(sorted(unknown_options))
+                )
+            horizon = options["max_episode_steps"]
+            if (
+                isinstance(horizon, bool)
+                or not isinstance(horizon, int)
+                or horizon <= 0
+            ):
+                raise ValueError(
+                    "max_episode_steps must be a positive integer"
+                )
+            self.max_episode_steps = horizon
+        else:
+            self.max_episode_steps = self._configured_max_episode_steps
+        self._episode_steps = 0
 
         self.schedule = HouseholdSchedule(self.schedule.config, seed=seed)
         rooms: dict[str, RoomState] = {}
@@ -177,8 +207,11 @@ class SmartHomeSimulator:
             },
         )
 
-    def step(self, commands: object) -> dict[str, object]:
-        """Advance one interval atomically and return a Gymnasium-style result."""
+    def step(
+        self,
+        commands: object,
+    ) -> tuple[dict[str, object], float, bool, bool, dict[str, object]]:
+        """Advance one interval atomically and return the authoritative result."""
 
         if self.state is None:
             raise RuntimeError("Call reset() before step")
@@ -196,6 +229,8 @@ class SmartHomeSimulator:
         hvac_measurements: list[HVACUnitMeasurements] = []
         interval_energy_kwh = 0.0
         interval_cost_cad = 0.0
+        emergency_heating_kwh = 0.0
+        emergency_heating_interventions: list[dict[str, object]] = []
 
         for room_id, current_room in current_state.rooms.items():
             room_command = planned_commands.get(room_id)
@@ -253,6 +288,38 @@ class SmartHomeSimulator:
                         light_on=light_on,
                     )
                 )
+
+            normal_temperature = thermal_state.indoor_temperature_c
+            room_emergency_kwh = 0.0
+            if normal_temperature < 15.0:
+                safe_temperature, room_emergency_kwh = (
+                    calculate_emergency_heating(
+                        indoor_temperature_c=normal_temperature,
+                        config=self.room_configs[room_id],
+                        electrical_power_watts=self.hvac_power_watts,
+                    )
+                )
+                thermal_state = RoomThermalState(
+                    indoor_temperature_c=safe_temperature
+                )
+                emergency_heating_kwh += room_emergency_kwh
+                emergency_heating_interventions.append(
+                    {
+                        "room_id": room_id,
+                        "from_temperature_c": normal_temperature,
+                        "to_temperature_c": safe_temperature,
+                        "energy_kwh": room_emergency_kwh,
+                    }
+                )
+                if measurements:
+                    last_measurement = measurements[-1]
+                    measurements[-1] = RoomMeasurement(
+                        duration_hours=last_measurement.duration_hours,
+                        occupied=last_measurement.occupied,
+                        asleep=last_measurement.asleep,
+                        indoor_temperature_c=safe_temperature,
+                        light_on=last_measurement.light_on,
+                    )
 
             activity = self.schedule.get_room_activity(
                 room_id,
@@ -320,7 +387,9 @@ class SmartHomeSimulator:
                 if light_on
                 else 0.0
             )
-            room_energy = hvac_energy + lighting_energy
+            room_energy = (
+                hvac_energy + lighting_energy + room_emergency_kwh
+            )
             interval_energy_kwh += room_energy
             interval_cost_cad += calculate_variable_cost(
                 room_energy,
@@ -332,7 +401,9 @@ class SmartHomeSimulator:
             rooms=tuple(room_measurements),
             variable_electricity_cost_cad=interval_cost_cad,
             hvac_units=tuple(hvac_measurements),
+            emergency_heating_kwh=emergency_heating_kwh,
         )
+        reward_breakdown = calculate_reward_v1(reward_measurements)
         next_state = HouseState(
             timestamp=next_timestamp,
             outdoor_temperature_c=current_state.outdoor_temperature_c,
@@ -345,19 +416,31 @@ class SmartHomeSimulator:
             step=current_state.step + 1,
         )
 
+        self._episode_steps += 1
+        truncated = (
+            self.max_episode_steps is not None
+            and self._episode_steps >= self.max_episode_steps
+        )
         self.state = next_state
         self.thermal_states = updated_thermal_states
-        return {
-            "state": next_state.to_house_state_v1(),
-            "terminated": False,
-            "truncated": False,
-            "info": {
+        return (
+            next_state.to_house_state_v1(),
+            reward_breakdown.reward,
+            False,
+            truncated,
+            {
                 "interval_duration_hours": duration_hours,
                 "energy_kwh": interval_energy_kwh,
                 "variable_electricity_cost_cad": interval_cost_cad,
+                "reward_version": REWARD_VERSION,
                 "reward_measurements": reward_measurements,
+                "reward_components": reward_breakdown.to_info(),
+                "emergency_heating_kwh": emergency_heating_kwh,
+                "emergency_heating_interventions": (
+                    emergency_heating_interventions
+                ),
             },
-        }
+        )
 
     def get_state(self) -> HouseState:
         """Return the current internal household state."""

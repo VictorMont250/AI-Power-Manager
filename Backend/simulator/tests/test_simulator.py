@@ -44,6 +44,8 @@ def _simulator(
     *,
     profile: str = "working_weekday",
     step_minutes: int = 15,
+    initial_timestamp: datetime = BASE_TIME,
+    max_episode_steps: int = 100,
 ) -> SmartHomeSimulator:
     schedule = HouseholdSchedule(
         HouseholdScheduleConfig(profile, "UTC")
@@ -55,13 +57,14 @@ def _simulator(
         },
         schedule=schedule,
         tariff=ElectricityTariff(rate_cad_per_kwh=0.2),
-        initial_timestamp=BASE_TIME,
+        initial_timestamp=initial_timestamp,
         initial_outdoor_temperature_c=5.0,
         step_duration_minutes=step_minutes,
         hvac_power_watts=2000.0,
         lighting_power_watts=10.0,
         initial_room_temperature_c=20.0,
         initial_hvac_target_temperature_c=20.0,
+        max_episode_steps=max_episode_steps,
     )
 
 
@@ -111,6 +114,16 @@ def test_working_weekday_schedule_and_sleep_state() -> None:
         "living",
         datetime(2026, 1, 15, 8, 30, tzinfo=timezone.utc),
     ).occupied is False
+
+
+def test_unoccupied_room_can_be_asleep_from_household_activity() -> None:
+    simulator = _simulator(
+        initial_timestamp=datetime(2026, 1, 15, 0, tzinfo=timezone.utc)
+    )
+    state, _ = simulator.reset(seed=10)
+
+    assert state["rooms"]["living"]["occupied"] is False
+    assert simulator.get_state().rooms["living"].asleep is True
 
 
 def test_weekend_and_stay_at_home_profiles() -> None:
@@ -218,12 +231,16 @@ def test_step_applies_decoded_action_and_records_measurements() -> None:
         ],
     )
 
-    result = simulator.step(decoded)
-    measurements = result["info"]["reward_measurements"]
+    next_state, reward, terminated, truncated, info = simulator.step(decoded)
+    measurements = info["reward_measurements"]
 
-    assert result["state"]["simulation"]["step"] == 1
-    assert result["state"]["rooms"]["living"]["lightOn"] is True
-    assert result["state"]["rooms"]["living"]["hvac"]["mode"] == "heat"
+    assert next_state["simulation"]["step"] == 1
+    assert next_state["rooms"]["living"]["lightOn"] is True
+    assert next_state["rooms"]["living"]["hvac"]["mode"] == "heat"
+    assert reward < 0.0
+    assert terminated is False
+    assert truncated is False
+    assert info["reward_version"] == "reward-v1"
     assert measurements.interval_duration_hours == 0.25
     assert measurements.variable_electricity_cost_cad >= 0.0
     assert {room.room_id for room in measurements.rooms} == {
@@ -288,12 +305,102 @@ def test_step_rejects_malformed_structural_command() -> None:
 def test_known_hvac_unit_with_no_start_is_explicit() -> None:
     simulator = _simulator()
     simulator.reset(seed=8)
-    result = simulator.step({})
-    measurements = result["info"]["reward_measurements"]
+    _, _, _, _, info = simulator.step({})
+    measurements = info["reward_measurements"]
 
     assert all(
         unit.transitions == () for unit in measurements.hvac_units
     )
+
+
+def test_step_returns_authoritative_five_result_and_reward_v1() -> None:
+    simulator = _simulator()
+    simulator.reset(seed=11)
+
+    next_state, reward, terminated, truncated, info = simulator.step({})
+
+    assert isinstance(next_state, dict)
+    assert reward == pytest.approx(-0.1334375)
+    assert terminated is False
+    assert truncated is False
+    assert info["reward_version"] == "reward-v1"
+    assert info["reward_components"]["lighting_penalty"] == pytest.approx(
+        0.25
+    )
+    assert info["reward_measurements"].emergency_heating_kwh == 0.0
+
+
+def test_emergency_heating_prevents_temperature_below_safety_floor() -> None:
+    config = RoomDynamicsConfig(
+        thermal_resistance=2.0,
+        thermal_capacitance=100000.0,
+        heating_power=2000.0,
+        cooling_power=2000.0,
+    )
+    schedule = HouseholdSchedule(
+        HouseholdScheduleConfig("working_weekday", "UTC")
+    )
+    simulator = SmartHomeSimulator(
+        room_configs={"living": config, "bedroom": config},
+        schedule=schedule,
+        tariff=ElectricityTariff(rate_cad_per_kwh=0.2),
+        initial_timestamp=BASE_TIME,
+        initial_outdoor_temperature_c=-50.0,
+        step_duration_minutes=15,
+        hvac_power_watts=2000.0,
+        initial_room_temperature_c=15.0,
+    )
+    simulator.reset(seed=12)
+
+    next_state, reward, _, _, info = simulator.step({})
+
+    assert next_state["rooms"]["living"]["indoorTempC"] == pytest.approx(
+        15.0
+    )
+    assert info["emergency_heating_kwh"] == pytest.approx(0.01625)
+    assert info["energy_kwh"] == pytest.approx(0.01625)
+    assert info["variable_electricity_cost_cad"] == pytest.approx(
+        0.00325
+    )
+    assert info["reward_measurements"].emergency_heating_kwh == (
+        pytest.approx(0.01625)
+    )
+    assert info["emergency_heating_interventions"][0]["room_id"] == (
+        "living"
+    )
+    assert reward < 0.0
+
+
+def test_episode_horizon_returns_truncated_on_reaching_limit() -> None:
+    simulator = _simulator(max_episode_steps=5)
+    assert simulator.max_episode_steps == 5
+
+    simulator.reset(
+        seed=13,
+        options={"max_episode_steps": 2},
+    )
+    assert simulator.max_episode_steps == 2
+
+    _, _, _, truncated, _ = simulator.step({})
+    assert truncated is False
+    _, _, terminated, truncated, _ = simulator.step({})
+    assert terminated is False
+    assert truncated is True
+
+
+def test_default_episode_horizon_is_100() -> None:
+    simulator = _simulator()
+
+    simulator.reset(seed=14)
+
+    assert simulator.max_episode_steps == 100
+
+
+def test_reset_rejects_none_episode_horizon() -> None:
+    simulator = _simulator()
+
+    with pytest.raises(ValueError, match="positive integer"):
+        simulator.reset(options={"max_episode_steps": None})
 
 
 def test_invalid_measurement_values_are_rejected() -> None:
@@ -317,5 +424,5 @@ def test_invalid_measurement_values_are_rejected() -> None:
 def test_reset_rejects_unsupported_options() -> None:
     simulator = _simulator()
 
-    with pytest.raises(ValueError, match="supports no options"):
+    with pytest.raises(ValueError, match="Unsupported reset options"):
         simulator.reset(options={"scenario": "test"})

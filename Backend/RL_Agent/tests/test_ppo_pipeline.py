@@ -157,6 +157,28 @@ def test_training_gate_rejects_unapproved_run(tmp_path: Path) -> None:
         pipeline.train()
 
 
+def test_offline_training_does_not_require_public_command_gate(
+    tmp_path: Path,
+) -> None:
+    data = deepcopy(_config_mapping())
+    data["mlflow"]["tracking_uri"] = tmp_path.as_uri()
+    data["ppo"]["total_timesteps"] = 64
+    data["training_gate"] = {
+        "allow_training": True,
+        "observation_approved": True,
+        "reward_approved": True,
+        "authoritative_simulator_approved": True,
+        "public_command_contract_approved": False,
+        "episode_protocol_approved": True,
+    }
+    config = PPOConfig_from_mapping(data)
+
+    assert PPOTrainingPipeline(
+        TinyMultiDiscreteEnv(),
+        config,
+    ).missing_training_approvals() == ()
+
+
 def test_prepare_model_rejects_wrong_action_space(tmp_path: Path) -> None:
     data = deepcopy(_config_mapping())
     data["mlflow"]["tracking_uri"] = tmp_path.as_uri()

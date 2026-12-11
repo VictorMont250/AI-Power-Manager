@@ -87,9 +87,6 @@ class RoomState:
         if not isinstance(self.asleep, bool):
             raise TypeError("asleep must be a boolean")
 
-        if self.asleep and not self.occupied:
-            raise ValueError("An asleep person must occupy the room")
-
         _validate_finite_number(
             self.indoor_temperature_c,
             "indoor_temperature_c",

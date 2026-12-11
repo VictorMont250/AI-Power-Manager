@@ -1,6 +1,6 @@
 """PPO configuration loading and validation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from numbers import Integral
 from typing import Any, Mapping
@@ -58,6 +58,75 @@ class PPOConfig:
     mlflow: MLflowConfig
     training_gate: TrainingGateConfig
     action_nvec: tuple[int, ...] = ACTION_NVECS
+
+    def with_total_timesteps(self, total_timesteps: int) -> "PPOConfig":
+        """Return a copy with an explicitly configured finite horizon."""
+
+        return replace(
+            self,
+            total_timesteps=_positive_int(
+                total_timesteps,
+                "ppo.total_timesteps",
+            ),
+        )
+
+    def with_mlflow_run_name(self, run_name: str) -> "PPOConfig":
+        """Return a copy with an explicit MLflow run name."""
+
+        return replace(
+            self,
+            mlflow=replace(self.mlflow, run_name=run_name),
+        )
+
+    def mlflow_params(self) -> dict[str, Any]:
+        """Return configuration values suitable for MLflow parameters."""
+
+        params: dict[str, Any] = {
+            "ppo.learning_rate": self.learning_rate,
+            "ppo.n_steps": self.n_steps,
+            "ppo.batch_size": self.batch_size,
+            "ppo.n_epochs": self.n_epochs,
+            "ppo.gamma": self.gamma,
+            "ppo.gae_lambda": self.gae_lambda,
+            "ppo.clip_range": self.clip_range,
+            "ppo.ent_coef": self.ent_coef,
+            "ppo.vf_coef": self.vf_coef,
+            "ppo.max_grad_norm": self.max_grad_norm,
+            "ppo.use_sde": self.use_sde,
+            "ppo.sde_sample_freq": self.sde_sample_freq,
+            "ppo.normalize_advantage": self.normalize_advantage,
+            "ppo.device": self.device,
+            "ppo.verbose": self.verbose,
+            "ppo.action_nvec": ",".join(str(value) for value in self.action_nvec),
+            "checkpoint.save_frequency": self.checkpoint.save_frequency,
+            "checkpoint.save_path": self.checkpoint.save_path,
+            "checkpoint.name_prefix": self.checkpoint.name_prefix,
+            "training_gate.allow_training": (
+                self.training_gate.allow_training
+            ),
+            "training_gate.observation_approved": (
+                self.training_gate.observation_approved
+            ),
+            "training_gate.reward_approved": (
+                self.training_gate.reward_approved
+            ),
+            "training_gate.authoritative_simulator_approved": (
+                self.training_gate.authoritative_simulator_approved
+            ),
+            "training_gate.public_command_contract_approved": (
+                self.training_gate.public_command_contract_approved
+            ),
+            "training_gate.episode_protocol_approved": (
+                self.training_gate.episode_protocol_approved
+            ),
+        }
+        if self.total_timesteps is not None:
+            params["ppo.total_timesteps"] = self.total_timesteps
+        if self.seed is not None:
+            params["ppo.seed"] = self.seed
+        if self.target_kl is not None:
+            params["ppo.target_kl"] = self.target_kl
+        return params
 
     def ppo_kwargs(self) -> dict[str, Any]:
         return {

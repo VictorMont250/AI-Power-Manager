@@ -16,6 +16,7 @@ class FakeSimulator:
         truncated=False,
         reset_info=None,
         step_info=None,
+        reward=1.25,
     ) -> None:
         self.reset_calls = []
         self.step_calls = []
@@ -25,6 +26,7 @@ class FakeSimulator:
         self.truncated = truncated
         self.reset_info = reset_info or {}
         self.step_info = step_info or {}
+        self.reward = reward
 
     def reset(self, *, seed=None, options=None):
         self.reset_calls.append((seed, options))
@@ -38,14 +40,14 @@ class FakeSimulator:
         if self.step_state is not None:
             return (
                 np.asarray(self.step_state, dtype=np.float32),
-                0.0,
+                self.reward,
                 self.terminated,
                 self.truncated,
                 {"command": command, **self.step_info},
             )
         return (
             np.array([21.0], dtype=np.float32),
-            0.0,
+            self.reward,
             self.terminated,
             self.truncated,
             {"command": command, **self.step_info},
@@ -116,13 +118,21 @@ def test_reset_and_step_lifecycle_with_authoritative_simulator_interface() -> No
     assert observation.shape == (1,)
     assert observation[0] == pytest.approx(20.0)
     assert info["seed"] == 42
-    assert simulator.reset_calls == [(42, {"scenario": "test"})]
+    assert simulator.reset_calls == [
+        (
+            42,
+            {
+                "scenario": "test",
+                "max_episode_steps": 100,
+            },
+        )
+    ]
 
     action = env.action_space.sample()
     next_observation, reward, terminated, truncated, step_info = env.step(action)
     assert next_observation.shape == (1,)
     assert next_observation[0] == pytest.approx(21.0)
-    assert reward == 0.0
+    assert reward == 1.25
     assert terminated is False
     assert truncated is False
     np.testing.assert_array_equal(step_info["raw_action"], action)
@@ -163,7 +173,6 @@ def test_dictionary_config_and_extension_interfaces() -> None:
         simulator=FakeSimulator(reset_state=[20.0, 21.0], step_state=[21.0, 22.0]),
         observation_builder=lambda state: np.asarray(state, dtype=np.float32),
         action_translator=lambda action, state: {"raw_action": action},
-        reward_calculator=lambda next_state, command, result: 1.25,
     )
 
     observation, _ = env.reset(seed=7)
@@ -228,26 +237,24 @@ def test_simulator_termination_and_episode_horizon() -> None:
     assert terminated is True
     assert truncated is False
 
-    config = {
-        "environment": {
-            "name": "SmartHomeEnv",
-            "version": "test",
-            "observation_schema_version": "test-observation",
-            "action_schema_version": "test-action",
-            "reward_schema_version": "test-reward",
-            "max_episode_steps": 2,
+    horizon_env = SmartHomeEnv(
+        config={
+            "environment": {
+                "name": "SmartHomeEnv",
+                "version": "test",
+                "observation_schema_version": "test-observation",
+                "action_schema_version": "test-action",
+                "reward_schema_version": "test-reward",
+                "max_episode_steps": 2,
+            },
+            "observation": {"size": 1},
+            "action": {"size": 1},
         },
-        "observation": {"size": 1},
-        "action": {"size": 1},
-    }
-    env = SmartHomeEnv(config=config, simulator=FakeSimulator())
-    env.reset(seed=1)
-    assert env.step(0)[3] is False
-    assert env.step(0)[3] is True
-
-    second_observation, _ = env.reset(seed=1)
-    assert second_observation[0] == pytest.approx(20.0)
-    assert env.step(0)[3] is False
+        simulator=FakeSimulator(truncated=True),
+    )
+    horizon_env.reset(seed=1)
+    assert horizon_env.step(0)[3] is True
+    assert horizon_env.simulator.reset_calls[0][1]["max_episode_steps"] == 2
 
 
 def test_seeded_resets_are_forwarded_and_repeatable_with_fake() -> None:
@@ -258,7 +265,10 @@ def test_seeded_resets_are_forwarded_and_repeatable_with_fake() -> None:
     observation_b, _ = env.reset(seed=123)
 
     np.testing.assert_array_equal(observation_a, observation_b)
-    assert simulator.reset_calls == [(123, {}), (123, {})]
+    assert simulator.reset_calls == [
+        (123, {"max_episode_steps": 100}),
+        (123, {"max_episode_steps": 100}),
+    ]
 
 
 def test_observation_does_not_include_simulator_info_metadata() -> None:

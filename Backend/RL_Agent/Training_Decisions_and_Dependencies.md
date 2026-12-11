@@ -27,21 +27,22 @@ Status meanings:
 
 | Tracked decision | Assessment | Responsible role(s) | Main RL dependency |
 |---|---|---|---|
-| Simulator reset/step interface | **Partial** | Simulator/environment owns and maintains it; Backend confirms shared boundary | Gymnasium adapter and authoritative transition validation |
+| Simulator reset/step interface | **Complete contract / implementation pending** | Simulator/environment owns and maintains it; Backend confirms shared boundary | Gymnasium adapter and authoritative transition validation |
 | Simulation time step | **Partial** | Simulator/environment; Backend contract owner | Adapter configuration, transition cadence, reward timing |
 | Application state and policy observation | **Partial** | Backend and Simulator/environment | State validation, observation mapper, PPO observation space |
 | Action constraints and command semantics | **Partial** | Internal `action-space-v1` approved; Backend and Simulator/environment confirm public contract | Public command adapter, validation, authoritative integration |
 | Occupancy profiles | **Partial** | Simulator/environment; Backend and project team for assignment and policy visibility | Approved schedules exist; profile assignment/versioning, seeded variation, and visibility remain open |
-| Comfort and safety limits | **Partial** | Project team approves; Simulator/environment defines and enforces simulator behavior | Reward calculation, safety tests, valid training outcomes |
-| Training reward | **Partial** | Simulator/environment owns scalar reward; project team approves open criteria/version; Training consumes and records it | Simulator reward output, diagnostics, baseline training |
+| Comfort and safety limits | **Partial** | Project team approves additional limits; Simulator/environment defines and enforces simulator behavior | Reward calculation, safety tests, valid training outcomes |
+| Training reward | **Complete contract / implementation pending** | Simulator/environment owns scalar reward; Training consumes and records it | Simulator reward output, diagnostics, baseline training |
 | Development-only baseline permission | **Partial / ambiguous** | Evaluation team and project team; Training supplies the proposed run plan | Whether an initial PPO experiment may start before final evaluation decisions |
 
 ## Detailed findings
 
 ### 1. Simulator reset/step interface
 
-**Assessment: Partial; MVP now specifies the required boundary shape, but the
-authoritative implementation and concrete interface contract are not supplied.**
+**Assessment: Complete contract / implementation pending.** The MVP specifies
+the authoritative five-result boundary, while the maintained implementation
+and concrete command/info schemas remain to be supplied.
 
 **What the documents define:** The MVP establishes that one authoritative
 simulator is used for training, evaluation, and demo, and that the
@@ -71,20 +72,21 @@ development only. It does not resolve this missing dependency and must not be
 used as the authoritative simulator for training, evaluation, or demo.
 
 **Still requiring confirmation:** The maintained simulator/package; concrete
-command and info schemas; reset-option/scenario behavior; simulation cadence;
-natural terminal conditions; truncation/horizon ownership; and failure
-semantics, including whether state/time can change when a step fails. The
-current `AuthoritativeSimulator` protocol still types both results as `Any`,
-and the mock is not authoritative.
+command and info schemas; scenario behavior; simulation cadence; explicitly
+defined terminal conditions; and concrete error types. `max_episode_steps`
+is approved as an optional reset option with a configured default and positive
+integer validation. The configured horizon always returns `truncated=True`.
+Invalid commands and failed transitions must not partially modify state or
+advance simulation time. The current `AuthoritativeSimulator` protocol still
+types both results as `Any`, and the mock is not authoritative.
 
 **Responsible:** Simulator/environment owns and maintains the simulator.
 Backend owns public command validation and session orchestration and confirms
 the shared boundary. Individual maintainers are not named.
 
 **Question to unblock:** “Please publish the maintained implementation and
-confirm command/state/info schemas, allowed reset options, cadence, terminal
-conditions, truncation/horizon rules, and error/rollback semantics against
-MVP §2.”
+confirm command/state/info schemas, scenario reset options, cadence, terminal
+conditions, and error/rollback semantics against MVP §2.”
 
 **RL dependency:** The adapter shape can be built against the MVP interface,
 but authoritative integration and episode-boundary validation remain blocked
@@ -238,61 +240,62 @@ coverage.
 
 ### 6. Comfort and safety limits
 
-**Assessment: Partial; the 15 °C minimum indoor-temperature safety limit is
-approved, but comfort bands, other safety requirements, and simulator
-enforcement details remain open.**
+**Assessment: Partial; the 15 °C minimum and its enforcement mechanism are
+approved, while additional safety limits remain open.**
 
-**What the documents define:** MVP section 10, decision 5 leaves occupied,
-sleeping, unoccupied, and whole-house-away comfort/safety limits open except
-for the approved 15 °C minimum indoor temperature, which applies to all four
-scenarios.
+**What the documents define:** MVP section 10, decision 5 leaves additional
+general comfort/safety limits open. The 15 °C minimum applies to occupied,
+sleeping, unoccupied, and whole-house-away scenarios. The 20–23 °C and 17–20 °C
+bands are approved specifically for the `reward-v1` discomfort component, not
+as general comfort targets.
 MVP sections 2 and 4 assign physical safety and state enforcement to the
 Simulator/environment and prohibit the policy from directly setting physical
-state.
+state. The approved enforcement is emergency heating when normal dynamics
+would take a room below 15 °C. Emergency-heating energy and variable
+electricity cost are included in interval measurements and reward, and the
+intervention is recorded in simulator diagnostics.
+
+The simulator distinguishes thermal output from electrical input:
+`RoomDynamicsConfig.heating_power` is the HVAC thermal output, while
+`SmartHomeSimulator.hvac_power_watts` is the HVAC electrical input. Thermal
+energy is calculated from the room's thermal capacitance; runtime is thermal
+energy divided by thermal output; electrical consumption is runtime multiplied
+by electrical input power; tariff multiplication produces variable cost.
 
 The API prototype uses a 15 °C away setpoint, matching the approved minimum
 numerically, and a 2 °C unoccupied-room setback. It does not guarantee that
 actual indoor temperatures stay at or above 15 °C in all scenarios, so it must
 not be treated as enforcement of the authoritative simulator contract. The [evaluation README,
 “Settings used in these files”](../../evaluation/README.md#settings-used-in-these-files)
-proposes 20–23 °C awake and 17–20 °C sleeping; those comfort assumptions remain
-unapproved and do not override the 15 °C safety minimum.
+proposes 20–23 °C awake and 17–20 °C sleeping. Those bands are approved for
+the `reward-v1` discomfort component, but they are not general comfort targets
+or additional safety limits.
 
-**Responsible:** Project team approves comfort/safety criteria; the
-Simulator/environment team defines and enforces them in the authoritative
-simulator. Training implements no independent safety limits.
+**Responsible:** Project team approves additional comfort/safety criteria; the
+Simulator/environment team enforces the approved 15 °C limit and any additional
+limits in the authoritative simulator. Training implements no independent
+safety limits.
 
-**Question to unblock:** “What comfort bands apply to occupied-awake,
-occupied-asleep, unoccupied-room, and whole-house-away states? What additional
-absolute temperature/device safety limits apply, and how must the simulator
-enforce the approved 15 °C minimum and other approved limits? Which conditions
-count as discomfort for reward calculation?”
+**Question to unblock:** “What additional absolute temperature/device safety
+limits apply beyond the approved 15 °C minimum?”
 
-**RL dependency:** Blocks approved discomfort penalties, safety/action
-validation tests, and training against the same physical constraints used by
-evaluation and demo.
+**RL dependency:** Additional limits, if approved, must be enforced by the
+simulator and reflected in safety/action validation tests.
 
 ### 7. Training reward
 
-**Assessment: Partial; the aggregate calculation is specified, but the raw
-component calculations and reward version are not approved. The MVP-approved
-weights, scales, component slots, and no-clipping rule are settled; six
-component/interface decisions below still need confirmation. The activity
-schedules themselves are approved in MVP section 3; profile assignment and
-exposure remain open as described in section 5 above.
+**Assessment: Complete contract / implementation pending.** `reward-v1`
+formulas, weights, scales, raw-component semantics, and version are approved
+by the MVP. The authoritative simulator implementation remains to be delivered.
 
-**Confirmed by MVP:** Section 5 specifies a negative weighted-sum structure
-with four components: discomfort, energy cost, lighting, and equipment
-switching. It approves weights of 1.0, 0.3, 0.5, and 0.1 respectively, scales
-of 2 °C·h, 1 CAD, 1 room-hour, and 2 starts respectively, division by those
-scales, and no clipping. Lighting need is defined by room occupancy and
-awake/asleep activity. Section 3 approves the initial activity and occupancy
-schedules. The 15 °C minimum is a simulator safety constraint, not a comfort
-target or reward term. Invalid actions fail before a simulator step and
-produce no transition reward; any separate invalid-action penalty remains
-open.
+**Confirmed by MVP:** The simulator owns scalar reward calculation and returns
+it in the authoritative five-result step contract. `reward-v1` uses discomfort,
+energy cost, lighting mismatch, and equipment switching. It uses weights 1.0,
+0.3, 0.5, and 0.1, scales 2 °C·h, 1 CAD, 1 room-hour, and 2 starts, division
+by those scales, and no clipping. Invalid actions fail before the simulator
+step and receive no reward penalty.
 
-**Calculation to carry forward (aggregate only):**
+**Approved calculation:**
 
 ```text
 reward_t = -(
@@ -303,158 +306,37 @@ reward_t = -(
 )
 ```
 
-Each term is the corresponding raw component for simulator time step `t`,
-divided by its approved scale. Do not clip the normalized terms. This records
-the MVP's approved aggregation, weights, and scales; it does not define how
-the raw components are calculated. Keep the four values separately
-inspectable. Do not add a separate kWh or invalid-action term to this formula.
-Invalid actions fail before a simulator step; any separate invalid-action
-penalty remains unresolved.
+The raw components are:
 
-**Existing implementation:** `SmartHomeEnv` accepts a reward callback with
-`(next_state, command, step_result)` inputs; without it, it uses a reward
-supplied by the simulator or the provisional neutral `0.0` fallback. The mock
-has no reward, energy, cost, comfort, safety, or awake/asleep model. The API
-prototype reports per-step energy, cost increments, and occupied-room
-comfort scores; `api.py` also aggregates HVAC starts per day. Those outputs
-and calculations are prototype behavior, not approved reward definitions or
-the authoritative RL simulator. The API comfort score uses its own 20–23 °C
-band and must not be treated as the approved discomfort formula. The current
-environment config still labels its reward schema as not approved.
+- Discomfort: occupied-awake rooms use 20–23 °C; occupied-sleeping rooms use
+  17–20 °C; unoccupied rooms contribute zero.
+- Lighting mismatch: penalize both unnecessary lighting and missing lighting
+  when a room is occupied and awake.
+- Energy cost: actual variable electricity cost in CAD, excluding fixed
+  charges.
+- Equipment switching: count HVAC false-to-true running transitions; mode
+  changes while already running are not starts.
+
+The simulator calculates the scalar after each successful completed interval.
+Keep the four raw components separately inspectable in diagnostics. Do not add
+a separate kWh or invalid-action term. Changes require a new reward version.
+
+**Existing implementation:** `SmartHomeEnv` currently supports a reward
+callback and a provisional neutral fallback. The existing RL reward component
+module may be used only for diagnostics or reporting; it must not calculate a
+competing scalar reward. The authoritative simulator must produce the scalar
+and return its interval measurements in `info`. The development mock remains
+non-authoritative and lacks the required reward data.
 
 The [RL Agent guidance, “Physics and Reward Function Rules”](AGENTS.md#8-physics-and-reward-function-rules)
 requires descriptive component names, approved criteria, and separately
 inspectable diagnostics. The MVP requires a reward version and run records
 that distinguish training reward from evaluation metrics.
 
-#### Reward decision 1: discomfort and occupancy priorities
-
-- **MVP confirms:** Discomfort is measured in °C·h with an approved 2 °C·h
-  scale and weight 1.0. The simulator owns physical temperatures and
-  reward-relevant state. The 15 °C minimum applies as safety in every
-  occupancy scenario; it is not itself a comfort target.
-- **Existing implementation:** The API prototype's `comfort_score` uses a
-  20–23 °C band and scores occupied rooms only. `architecture.md` lists awake
-  and sleeping bands as assumptions, not approved criteria. The mock does not
-  calculate comfort or model sleep/activity.
-- **Still missing:** Approved comfort criteria for awake, sleeping,
-  unoccupied, and whole-house-away states; how these states are selected and
-  aggregated into the approved unit.
-- **Recommendation:** Define discomfort from authoritative indoor
-  temperatures and the approved activity/occupancy context. Confirm every
-  applicable band and the treatment of unoccupied/away rooms before deriving
-  the component. Do not reuse the API score or turn the safety minimum into a
-  comfort target.
-- **Confirm with:** Project decision-makers approve comfort criteria;
-  Simulator/environment confirms the transition-aligned temperature and
-  activity context it can supply.
-
-#### Reward decision 2: lighting penalty
-
-- **MVP confirms:** Lighting need is based on a room being occupied while its
-  occupants are awake. Wake/sleep and room-occupancy schedules are approved.
-  The scale is 1 room-hour and the weight is 0.5.
-- **Existing implementation:** The API prototype uses `light_hours` plus
-  occupancy, not the MVP's awake-state rule. The mock has light state and
-  occupancy but no awake/asleep context or lighting energy.
-- **Still missing:** Which deviations from lighting need are penalized,
-  whether missed and unnecessary lighting receive the same treatment, and
-  how the per-room penalty is aggregated over a transition.
-- **Recommendation:** Base this component on actual light state and the
-  simulator's approved current occupancy/activity context. Ask the project
-  team to specify which mismatch cases count and how they contribute; do not
-  substitute the API's `light_hours`.
-- **Confirm with:** Project decision-makers approve penalty semantics;
-  Simulator/environment supplies actual light state and profile/activity
-  context.
-
-#### Reward decision 3: energy and cost boundary
-
-- **MVP confirms:** Energy cost is measured in CAD per time step, with a
-  1 CAD scale and 0.3 weight. Energy use and reward-relevant outcomes belong
-  to the simulator. The proposed reward has no separate energy-kWh component.
-  Price is policy-visible only if cost-aware control is approved.
-- **Existing implementation:** The API prototype reports per-step kWh by
-  energy type and a cost increment; its whole-run summary also includes a
-  fixed monthly charge. The mock samples a price but returns no energy or
-  cost.
-- **Still missing:** Which measured loads enter reward cost, how tariff
-  changes align with a simulator transition, and whether any fixed charges
-  belong in this training component.
-- **Recommendation:** Prefer an authoritative per-transition cost outcome, or
-  agree the inputs and tariff integration needed to derive one. Keep total
-  kWh available as a diagnostic; do not silently use a whole-run bill or
-  include fixed charges without approval.
-- **Confirm with:** Simulator/environment and Backend agree on energy/cost
-  fields and units; project decision-makers approve the cost boundary.
-
-#### Reward decision 4: equipment switching
-
-- **MVP confirms:** The component is measured in starts, with a scale of
-  2 starts and a weight of 0.1.
-- **Existing implementation:** The API prototype counts HVAC running
-  off-to-on transitions and returns a daily aggregate. The mock updates
-  `hvac.running` but emits no start events. `observation-v1` contains only
-  current running state, not event history.
-- **Still missing:** What equipment is included, what event qualifies as a
-  start, and whether events must be counted individually within each
-  transition.
-- **Recommendation:** Have the simulator report actual start events at the
-  reward interval. Approve whether this means HVAC starts only and how other
-  equipment or mode changes are handled; do not infer starts from policy
-  commands alone.
-- **Confirm with:** Simulator/environment defines and reports physical
-  events; project decision-makers approve which events count.
-
-#### Reward decision 5: transition timing and attribution
-
-- **MVP confirms:** Reward is per time step; discomfort uses °C·h, lighting
-  uses room-hours, and cost uses the step's energy and price. All training,
-  evaluation, and demo use the same authoritative simulator.
-- **Existing implementation:** The API prototype advances hourly. The mock
-  defaults to 60 minutes but allows configuration and is explicitly
-  non-authoritative. `SmartHomeEnv` calls its reward callback with the next
-  state, command, and step result, but not the previous state as a separate
-  argument.
-- **Still missing:** The authoritative cadence, interval boundaries, which
-  state/activity snapshot applies to each component, and how interval
-  quantities/events are returned.
-- **Recommendation:** Define one reward for one authoritative simulator
-  transition and have the simulator return its duration plus the
-  transition-aligned outcomes/context needed by each component. Do not assume
-  the API/mock hourly cadence or choose pre-step/post-step aggregation
-  without agreement.
-- **Confirm with:** Simulator/environment defines cadence and transition
-  outputs; Backend aligns the shared interface; Training confirms the reward
-  callback receives the required data.
-
-#### Reward decision 6: reward version and invalid actions
-
-- **MVP confirms:** Simulator/environment owns and determines the scalar
-  reward (MVP §§2, 4); Training owns PPO and run records. Invalid PPO actions
-  fail before stepping and produce no transition reward. A separate
-  invalid-action penalty remains open.
-- **Existing implementation:** `SmartHomeEnv` accepts a reward callback or
-  simulator-supplied reward and otherwise uses a provisional neutral `0.0`;
-  the mock supplies no reward. This is development-only. The architecture
-  now follows the MVP reward-ownership boundary.
-- **Still missing:** Approved component calculations and reward version,
-  simulator reward diagnostics/fields, and any separate invalid-action
-  treatment.
-- **Recommendation:** Simulator/environment produces the scalar from the
-  approved reward definition and returns it with each valid transition.
-  Preserve fail-fast invalid-action behavior; do not calculate a competing
-  scalar in the RL adapter or add a penalty unless approved.
-- **Confirm with:** Project decision-makers approve remaining component
-  criteria/version; Simulator/environment documents scalar and diagnostics;
-  Backend aligns the step result; Training records the version and metrics.
-
-**Training dependency:** MVP section 10, decision 6 requires the component
-calculations and reward version before baseline training. The approved
-weights/scales do not unblock training by themselves. Reward implementation
-must wait for these decisions and authoritative simulator outcomes. The
-development-only training permission remains separately **Partial /
-ambiguous** under section 8.
+**Remaining open:** The authoritative cadence and transition-aligned
+interval boundaries remain to be confirmed. The existing `SmartHomeEnv`
+reward callback is development-only and must not become an alternate scalar
+reward owner.
 
 ### 8. Development-only baseline permission
 
@@ -514,9 +396,9 @@ details above:
 
 ## Prioritized questions to send
 
-1. **Simulator/environment + Backend:** What is the versioned simulator
-   reset/step contract and approved time step? Include seed/reset semantics,
-   action input, returned state/outcomes, and episode termination.
+1. **Simulator/environment + Backend:** What is the approved simulation
+   cadence and maintained simulator package? Include seed/reset semantics,
+   interval boundaries, and concrete terminal conditions.
 2. **Backend + Simulator/environment:** What exact `house-state-v1` schema is
    approved, and which fields—including electricity price—are visible to the
    policy?
@@ -526,13 +408,9 @@ details above:
 4. **Simulator/environment + project team:** Which occupancy profiles,
    schedules, versions, seeded variation, and policy visibility rules are
    approved?
-5. **Project team + Simulator/environment:** What comfort bands and absolute
-   safety limits apply to each occupancy/sleep state, and how does the
-   simulator enforce them?
-6. **Project team, with Simulator/environment input:** What are the exact
-   reward component definitions, weights, normalization, invalid-action
-   treatment, and reward version?
-7. **Evaluation + project team:** Can a development-only baseline proceed
+5. **Project team + Simulator/environment:** What additional absolute
+   temperature/device safety limits apply beyond the approved 15 °C minimum?
+6. **Evaluation + project team:** Can a development-only baseline proceed
    before formal evaluation decisions are complete, and what separates it
    from formal results?
 
@@ -545,10 +423,11 @@ details above:
   required settings explicitly instead of supplying defaults.
 - Plan the Gymnasium adapter and action/reward module boundaries; do not bind
   them to an assumed simulator API, observation shape, action space,
-  occupancy schedule, comfort limit, or reward weight.
-- Review current dependencies and package structure; keep the source modules
-  as placeholders until the contract prerequisites are approved.
+  occupancy schedule, or additional safety limit.
+- Review current dependencies and package structure; keep only unresolved
+  schemas and scenarios as placeholders.
 
 Do not treat API/evaluation prototype values as approval, finalize or train
-against a PPO action space, implement reward values, or report a development
-run as formal evaluation while the corresponding decisions remain open.
+against a PPO action space, or report a development run as formal evaluation
+while the corresponding decisions remain open. `reward-v1` may be implemented
+from the approved contract without inventing a new formula or version.

@@ -1,18 +1,21 @@
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
 import pytest
 from gymnasium import spaces
 
+from Backend.simulator import (
+    ElectricityTariff,
+    HouseholdSchedule,
+    HouseholdScheduleConfig,
+    RoomDynamicsConfig,
+    SmartHomeSimulator,
+)
 from src.decode.action_decoder import ACTION_NVECS, HVAC_MODES, DecodedAction, decode_action
 from src.env.mock_simulator import MockSimulator
 from src.env.observation_mapper import CONTINUOUS_FEATURES, ObservationMapper
-from src.env.smart_home_env import PROVISIONAL_NEUTRAL_REWARD, SmartHomeEnv
-from src.reward import (
-    MissingRewardMeasurementsError,
-    create_reward_calculator,
-    mock_reward_input_builder,
-)
+from src.env.smart_home_env import SmartHomeEnv
 
 
 def _mapper() -> ObservationMapper:
@@ -141,7 +144,7 @@ def test_step_rejects_non_decoded_requests() -> None:
         simulator.step({"commands": []})
 
 
-def test_mock_is_replaceable_through_the_gymnasium_simulator_interface() -> None:
+def test_mock_requires_authoritative_reward_for_gymnasium_step() -> None:
     config: dict[str, Any] = {
         "environment": {
             "name": "SmartHomeEnv",
@@ -166,38 +169,14 @@ def test_mock_is_replaceable_through_the_gymnasium_simulator_interface() -> None
 
     observation, reset_info = env.reset(seed=8)
     action = np.array([1, 1, 24, 0, 3, 0], dtype=np.int64)
-    next_observation, reward, terminated, truncated, info = env.step(action)
-
     assert observation.shape == (23,)
     assert observation.dtype == np.float32
-    assert next_observation.shape == (23,)
     assert reset_info["provisional_mock"] is True
-    assert reward == PROVISIONAL_NEUTRAL_REWARD
-    assert terminated is False
-    assert truncated is False
-    assert info["provisional_mock"] is True
-    np.testing.assert_array_equal(info["raw_action"], action)
-    decoded_action = info["translated_command"]
-    assert isinstance(decoded_action, DecodedAction)
-    assert decoded_action.raw_action == tuple(action.tolist())
-    assert info["applied_commands"] == decoded_action.commands
-    assert decoded_action.requested_state["living"]["hvacMode"] == "heat"
-
-    final_observation, final_reward, terminated, truncated, final_info = env.step(
-        action
-    )
-    assert final_observation.shape == (23,)
-    assert final_reward == PROVISIONAL_NEUTRAL_REWARD
-    assert terminated is False
-    assert truncated is True
-    assert final_info["episode_step"] == 2
-
-    repeated_observation, repeated_reset_info = env.reset(seed=8)
-    np.testing.assert_array_equal(repeated_observation, observation)
-    assert repeated_reset_info["provisional_mock"] is True
+    with pytest.raises(ValueError, match="authoritative reward"):
+        env.step(action)
 
 
-def test_reward_calculator_remains_separate_from_mock_transition() -> None:
+def test_rl_reward_callback_is_not_supported() -> None:
     config: dict[str, Any] = {
         "environment": {
             "name": "SmartHomeEnv",
@@ -210,27 +189,15 @@ def test_reward_calculator_remains_separate_from_mock_transition() -> None:
         "observation": {"size": 23, "low": -1_000_000.0, "high": 1_000_000.0},
         "action": {"size": 1},
     }
-    reward_inputs: list[tuple[Any, Any, Any]] = []
-
-    def calculate_reward(next_state: Any, decoded: Any, result: Any) -> float:
-        reward_inputs.append((next_state, decoded, result))
-        return 1.25
-
-    env = SmartHomeEnv(
-        config=config,
-        simulator=MockSimulator(max_episode_steps=2),
-        observation_builder=_mapper(),
-        action_translator=decode_action,
-        reward_calculator=calculate_reward,
-        action_space=spaces.MultiDiscrete(list(ACTION_NVECS)),
-    )
-    env.reset(seed=9)
-
-    _, reward, _, _, _ = env.step(np.array([0, 0, 0, 0, 0, 0], dtype=np.int64))
-
-    assert reward == 1.25
-    assert len(reward_inputs) == 1
-    assert "reward" not in reward_inputs[0][2]
+    with pytest.raises(TypeError, match="reward_calculator"):
+        SmartHomeEnv(
+            config=config,
+            simulator=MockSimulator(max_episode_steps=2),
+            observation_builder=_mapper(),
+            action_translator=decode_action,
+            reward_calculator=lambda next_state, command, result: 1.25,
+            action_space=spaces.MultiDiscrete(list(ACTION_NVECS)),
+        )
 
 
 def test_mock_reward_integration_fails_without_fabricating_inputs() -> None:
@@ -251,10 +218,55 @@ def test_mock_reward_integration_fails_without_fabricating_inputs() -> None:
         simulator=MockSimulator(max_episode_steps=2),
         observation_builder=_mapper(),
         action_translator=decode_action,
-        reward_calculator=create_reward_calculator(mock_reward_input_builder),
         action_space=spaces.MultiDiscrete(list(ACTION_NVECS)),
     )
     env.reset(seed=9)
 
-    with pytest.raises(MissingRewardMeasurementsError, match="cannot supply"):
+    with pytest.raises(ValueError, match="authoritative reward"):
         env.step(np.array([0, 0, 0, 0, 0, 0], dtype=np.int64))
+
+
+def test_complete_authoritative_simulator_flow() -> None:
+    config: dict[str, Any] = {
+        "environment": {
+            "name": "SmartHomeEnv",
+            "version": "simulator-test",
+            "observation_schema_version": "observation-v1",
+            "action_schema_version": "action-space-v1",
+            "reward_schema_version": "reward-v1",
+            "max_episode_steps": 2,
+        },
+        "observation": {"size": 23, "low": -1_000_000.0, "high": 1_000_000.0},
+        "action": {"size": 1},
+    }
+    dynamics = RoomDynamicsConfig(2.0, 100000.0, 2000.0, 2000.0)
+    simulator = SmartHomeSimulator(
+        room_configs={"living": dynamics, "bedroom": dynamics},
+        schedule=HouseholdSchedule(
+            HouseholdScheduleConfig("working_weekday", "UTC")
+        ),
+        tariff=ElectricityTariff(rate_cad_per_kwh=0.2),
+        initial_timestamp=datetime(2026, 1, 15, 7, tzinfo=timezone.utc),
+        initial_outdoor_temperature_c=5.0,
+        step_duration_minutes=15,
+    )
+    env = SmartHomeEnv(
+        config=config,
+        simulator=simulator,
+        observation_builder=_mapper(),
+        action_translator=decode_action,
+        action_space=spaces.MultiDiscrete(list(ACTION_NVECS)),
+    )
+
+    observation, reset_info = env.reset(seed=4)
+    action = np.array([0, 0, 0, 0, 0, 0], dtype=np.int64)
+    next_observation, reward, terminated, truncated, info = env.step(action)
+
+    assert observation.shape == (23,)
+    assert next_observation.shape == (23,)
+    assert reset_info["seed"] == 4
+    assert reward == pytest.approx(-0.1334375)
+    assert terminated is False
+    assert truncated is False
+    assert info["reward_version"] == "reward-v1"
+    assert info["reward_measurements"].interval_duration_hours == 0.25

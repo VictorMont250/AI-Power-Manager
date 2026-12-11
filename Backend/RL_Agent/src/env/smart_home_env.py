@@ -13,8 +13,6 @@ from src.env.simulator import AuthoritativeSimulator
 
 ObservationBuilder = Callable[[Any], np.ndarray]
 ActionTranslator = Callable[[Any, Any], Any]
-RewardCalculator = Callable[[Any, Any, Any], float]
-PROVISIONAL_NEUTRAL_REWARD = 0.0
 
 
 class SmartHomeEnv(gym.Env[np.ndarray, Any]):
@@ -28,7 +26,6 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         simulator: AuthoritativeSimulator | None = None,
         observation_builder: ObservationBuilder | None = None,
         action_translator: ActionTranslator | None = None,
-        reward_calculator: RewardCalculator | None = None,
         render_mode: str | None = None,
         action_space: spaces.Space[Any] | None = None,
     ) -> None:
@@ -46,7 +43,6 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         self.simulator = simulator
         self.observation_builder = observation_builder
         self.action_translator = action_translator
-        self.reward_calculator = reward_calculator
 
         self.observation_space = spaces.Box(
             low=np.float32(self.config.observation_low),
@@ -79,7 +75,12 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         simulator = self._require_simulator()
         self._episode_steps = 0
 
-        reset_result = simulator.reset(seed=seed, options=dict(options or {}))
+        reset_options = dict(options or {})
+        reset_options.setdefault(
+            "max_episode_steps",
+            self.config.max_episode_steps,
+        )
+        reset_result = simulator.reset(seed=seed, options=reset_options)
         state = self._get_reset_state(reset_result)
         self._current_state = state
 
@@ -158,21 +159,24 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         command: Any,
         step_result: Any,
     ) -> float:
-        """Calculate reward separately from state transitions.
+        """Return the authoritative scalar reward from the simulator."""
 
-        A simulator response without a reward uses the documented neutral
-        development fallback. This is not an approved training objective.
-        """
-        if self.reward_calculator is None:
-            if isinstance(step_result, tuple):
-                if len(step_result) >= 2:
-                    return float(step_result[1])
-            if isinstance(step_result, Mapping):
-                return float(
-                    step_result.get("reward", PROVISIONAL_NEUTRAL_REWARD)
+        del next_state, command
+        if isinstance(step_result, tuple):
+            if len(step_result) != 5:
+                raise ValueError(
+                    "Simulator step tuple must contain exactly 5 values"
                 )
-            return PROVISIONAL_NEUTRAL_REWARD
-        return float(self.reward_calculator(next_state, command, step_result))
+            return float(step_result[1])
+        if isinstance(step_result, Mapping):
+            if "reward" not in step_result:
+                raise ValueError(
+                    "Simulator step mapping must contain an authoritative reward"
+                )
+            return float(step_result["reward"])
+        raise ValueError(
+            "Simulator step must return an authoritative tuple or mapping"
+        )
 
     def check_episode_termination(
         self,
@@ -180,11 +184,11 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
         terminated: bool,
         truncated: bool,
     ) -> tuple[bool, bool]:
-        """Combine simulator termination signals with the configured horizon."""
+        """Return simulator termination signals without competing horizon logic."""
         del state
         return (
             bool(terminated),
-            bool(truncated or self._episode_steps >= self.config.max_episode_steps),
+            bool(truncated),
         )
 
     def _require_simulator(self) -> AuthoritativeSimulator:
@@ -259,16 +263,19 @@ class SmartHomeEnv(gym.Env[np.ndarray, Any]):
             if len(step_result) == 5:
                 state, reward, terminated, truncated, info = step_result
                 return state, float(reward), bool(terminated), bool(truncated)
-            if len(step_result) == 4:
-                state, reward, terminated, truncated = step_result
-                return state, float(reward), bool(terminated), bool(truncated)
-            raise ValueError("Simulator step tuple must contain 4 or 5 values")
+            raise ValueError(
+                "Simulator step tuple must contain exactly 5 values"
+            )
         if isinstance(step_result, Mapping):
             if "state" not in step_result:
                 raise ValueError("Simulator step mapping must contain 'state'")
+            if "reward" not in step_result:
+                raise ValueError(
+                    "Simulator step mapping must contain an authoritative reward"
+                )
             return (
                 step_result["state"],
-                float(step_result.get("reward", PROVISIONAL_NEUTRAL_REWARD)),
+                float(step_result["reward"]),
                 bool(step_result.get("terminated", False)),
                 bool(step_result.get("truncated", False)),
             )

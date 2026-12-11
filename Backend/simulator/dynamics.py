@@ -224,6 +224,50 @@ def advance_room_temperature(
     )
 
 
+def calculate_emergency_heating(
+    indoor_temperature_c: float,
+    config: RoomDynamicsConfig,
+    electrical_power_watts: float,
+    minimum_temperature_c: float = 15.0,
+) -> tuple[float, float]:
+    """Raise a room to the safety floor and return energy in kWh."""
+
+    indoor_temperature = _finite_number(
+        indoor_temperature_c,
+        "indoor_temperature_c",
+    )
+    minimum_temperature = _finite_number(
+        minimum_temperature_c,
+        "minimum_temperature_c",
+    )
+    electrical_power = _finite_number(
+        electrical_power_watts,
+        "electrical_power_watts",
+    )
+    if minimum_temperature < 0:
+        raise ValueError("minimum_temperature_c cannot be negative")
+    if electrical_power <= 0:
+        raise ValueError("electrical_power_watts must be positive")
+    if indoor_temperature >= minimum_temperature:
+        return indoor_temperature, 0.0
+    if config.heating_power <= 0:
+        raise ValueError(
+            "Emergency heating requires positive heating_power"
+        )
+
+    temperature_increase = minimum_temperature - indoor_temperature
+    thermal_energy_joules = (
+        temperature_increase * config.thermal_capacitance
+    )
+    emergency_duration_hours = (
+        thermal_energy_joules / config.heating_power / 3600.0
+    )
+    emergency_energy_kwh = (
+        electrical_power * emergency_duration_hours / 1000.0
+    )
+    return minimum_temperature, emergency_energy_kwh
+
+
 def _finite_number(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be numeric")

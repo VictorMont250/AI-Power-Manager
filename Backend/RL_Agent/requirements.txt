@@ -1,3 +1,4 @@
+-e ../simulator
 stable-baselines3[extra]==2.9.2
 sb3-contrib==2.9.2
 gymnasium==1.4.0

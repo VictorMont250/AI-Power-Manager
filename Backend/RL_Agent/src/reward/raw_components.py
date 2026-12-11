@@ -1,9 +1,8 @@
-"""Proposed reward-v1 raw component calculations.
+"""Diagnostic reward-v1 raw component calculations.
 
-These rules are development proposals, not confirmed MVP requirements.
-Simulator/environment owners must approve the formulas and provide the
-interval-level measurements. This module performs no simulator estimation,
-tariff calculation, or defaulting.
+The simulator owns scalar reward calculation. This module converts and
+calculates raw components only for diagnostics/reporting and performs no
+simulator estimation, tariff calculation, or defaulting.
 """
 
 from dataclasses import dataclass
@@ -69,10 +68,8 @@ class HvacRunningTransition:
 class HvacUnitTransitions:
     """One HVAC unit's explicitly ordered running-state transition records.
 
-    ``transitions`` is chronological in tuple order. The authoritative
-    simulator contract must define how a unit with no starts is represented;
-    this module rejects an empty transition tuple rather than interpreting it
-    as a missing measurement or a zero-start result.
+    ``transitions`` is chronological in tuple order. An empty tuple represents
+    a known unit with no running-state transitions during the interval.
     """
 
     unit_id: str
@@ -211,7 +208,7 @@ def calculate_discomfort(inputs: DiscomfortInputs) -> float:
 
 
 def calculate_lighting(inputs: LightingInputs) -> float:
-    """Calculate the proposed proportion of room-time with light mismatch."""
+    """Calculate room-hours with light mismatch."""
     if not isinstance(inputs, LightingInputs):
         raise TypeError("inputs must be LightingInputs")
     interval_duration, rooms = _validate_room_intervals(
@@ -232,7 +229,7 @@ def calculate_lighting(inputs: LightingInputs) -> float:
     expected_room_hours = interval_duration * len(rooms)
     if not isclose(total_room_hours, expected_room_hours, rel_tol=0.0, abs_tol=1e-9):
         raise ValueError("Room-time totals do not match the interval")
-    return mismatch_room_hours / total_room_hours
+    return mismatch_room_hours
 
 
 def calculate_energy_cost(inputs: EnergyCostInputs) -> float:
@@ -276,12 +273,6 @@ def calculate_equipment_switching(inputs: EquipmentSwitchingInputs) -> float:
             raise ValueError(
                 f"hvac_units[{unit_index}].transitions must be a tuple"
             )
-        if not unit.transitions:
-            raise ValueError(
-                f"hvac_units[{unit_index}].transitions must contain at least "
-                "one explicitly measured transition"
-            )
-
         previous_running: bool | None = None
         previous_timestamp: datetime | None = None
         for transition_index, transition in enumerate(unit.transitions):
