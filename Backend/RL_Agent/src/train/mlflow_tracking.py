@@ -52,3 +52,13 @@ class MLflowRun:
             )
         mlflow.log_artifacts(str(artifact_directory))
 
+    def log_artifact(self, file_path: str | Path) -> None:
+        """Log one local file as an MLflow artifact."""
+
+        artifact_file = Path(file_path)
+        if not artifact_file.is_file():
+            raise FileNotFoundError(
+                f"Artifact file not found: {artifact_file}"
+            )
+        mlflow.log_artifact(str(artifact_file))
+

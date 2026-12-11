@@ -2,6 +2,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import gymnasium as gym
+from mlflow.tracking import MlflowClient
 import numpy as np
 import pytest
 from gymnasium import spaces
@@ -249,6 +250,22 @@ def test_episode_metrics_callback_logs_completed_episode() -> None:
     ]
 
 
+def test_episode_metrics_callback_accepts_numpy_dones() -> None:
+    collector = _MetricsCollector()
+    callback = EpisodeMetricsCallback(collector)
+    callback.num_timesteps = 64
+    callback.locals = {
+        "dones": np.array([True]),
+        "infos": [{"episode": {"r": 12.5, "l": 25}}],
+    }
+
+    assert callback._on_step() is True
+    assert collector.values == [
+        ({"episode/reward": 12.5}, 64),
+        ({"episode/length": 25.0}, 64),
+    ]
+
+
 def test_mlflow_run_logs_params_metrics_and_artifacts(tmp_path: Path) -> None:
     data = deepcopy(_config_mapping())
     data["mlflow"]["tracking_uri"] = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
@@ -265,4 +282,24 @@ def test_mlflow_run_logs_params_metrics_and_artifacts(tmp_path: Path) -> None:
         run.log_params({"ppo_n_steps": 64, "seed": 42})
         run.log_metrics({"episode/reward": 1.0}, step=64)
         run.log_artifacts(artifact_directory)
+
+
+def test_mlflow_run_logs_one_artifact_file(tmp_path: Path) -> None:
+    data = deepcopy(_config_mapping())
+    data["mlflow"]["tracking_uri"] = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
+    data["mlflow"]["experiment_name"] = "test-ppo-artifact-file"
+    config = PPOConfig_from_mapping(data)
+    artifact_file = tmp_path / "model.zip"
+    artifact_file.write_bytes(b"model")
+
+    run_id = ""
+    with MLflowRun(config) as run:
+        run_id = run.active_run.info.run_id
+        run.log_artifact(artifact_file)
+
+    client = MlflowClient(tracking_uri=config.mlflow.tracking_uri)
+    artifact_paths = {
+        artifact.path for artifact in client.list_artifacts(run_id)
+    }
+    assert "model.zip" in artifact_paths
 

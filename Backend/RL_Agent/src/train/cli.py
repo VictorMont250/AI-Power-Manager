@@ -129,6 +129,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         callbacks = pipeline.build_callbacks(metrics_logger=run)
         pipeline.train(callbacks=callbacks)
         saved_path = pipeline.save_model(args.final_model)
+        run.log_artifact(saved_path)
+        checkpoint_directory = Path(config.checkpoint.save_path)
+        if checkpoint_directory.is_dir():
+            run.log_artifacts(checkpoint_directory)
 
     print(f"Saved PPO model to {saved_path}")
     return 0
