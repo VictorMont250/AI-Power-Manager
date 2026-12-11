@@ -32,7 +32,7 @@ function sumSteps(steps: StepResult[]) {
     lighting,
     heating,
     cooling,
-    base: total - lighting - heating - cooling, // always-on load, in the total but not in the three buckets
+    base: Math.max(0, total - lighting - heating - cooling), // always-on load, in the total but not in the three buckets
     total,
     cost,
     comfort: comfortCount ? comfortSum / comfortCount : null,
@@ -40,29 +40,43 @@ function sumSteps(steps: StepResult[]) {
   };
 }
 
-/** Totals for the hours loaded so far. */
+/** Totals for the hours loaded so far, as one divided strip. */
 export default function RunTotals() {
   const steps = usePlayback((s) => s.steps);
   const session = usePlayback((s) => s.session);
   const t = useMemo(() => sumSteps(steps), [steps]);
   if (steps.length === 0) return null;
 
-  const of = session?.totalSteps ? ` of ${session.totalSteps}` : "";
+  const loaded = session?.totalSteps ? `${steps.length} of ${session.totalSteps}` : String(steps.length);
+  const items = [
+    { label: "Energy cost", value: `$${t.cost.toFixed(2)}` },
+    { label: "Energy used", value: `${t.total.toFixed(1)} kWh` },
+    { label: "Average comfort", value: t.comfort === null ? "n/a" : t.comfort.toFixed(0) },
+    { label: "Heating", value: `${t.heating.toFixed(1)} kWh` },
+    { label: "Cooling", value: `${t.cooling.toFixed(1)} kWh` },
+    { label: "Lighting", value: `${t.lighting.toFixed(1)} kWh` },
+    { label: "Always on", value: `${t.base.toFixed(1)} kWh` },
+  ];
+
   return (
-    <div className="flex flex-col gap-1 p-3 text-sm">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-        Run totals ({steps.length}
-        {of} hours loaded)
-      </h3>
-      <p>
-        <b>${t.cost.toFixed(2)}</b> energy cost · <b>{t.total.toFixed(1)} kWh</b> ·{" "}
-        average comfort <b>{t.comfort === null ? "n/a" : t.comfort.toFixed(0)}</b>
-        {t.rejected > 0 && <span className="text-red-600"> · {t.rejected} rejected steps</span>}
+    <section aria-label="Run totals">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-4 xl:grid-cols-7">
+        {items.map((item) => (
+          <div key={item.label} className="bg-surface px-4 py-3">
+            <p className="text-xs text-muted">{item.label}</p>
+            <p className="mt-0.5 text-xl font-semibold">{item.value}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        Totals for the {loaded} hours loaded. The fixed monthly charge is not included.
+        {t.rejected > 0 && (
+          <span className="text-bad">
+            {" "}
+            {t.rejected} {t.rejected === 1 ? "hour" : "hours"} with a rejected decision.
+          </span>
+        )}
       </p>
-      <p className="text-gray-600">
-        Heating {t.heating.toFixed(1)} · cooling {t.cooling.toFixed(1)} · lighting{" "}
-        {t.lighting.toFixed(1)} · always-on {t.base.toFixed(1)} kWh. The fixed monthly charge is not included.
-      </p>
-    </div>
+    </section>
   );
 }

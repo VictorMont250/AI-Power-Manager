@@ -23,6 +23,8 @@ export type PlaybackState = {
   acc: number; // fraction of the next step already elapsed
 
   start: (req: CreateSessionRequest) => Promise<void>;
+  /** Back to an empty screen. Pages call this on the way in or out so one page never shows another page's run. */
+  reset: () => void;
   fetchMore: () => Promise<void>;
   play: () => void;
   pause: () => void;
@@ -46,6 +48,19 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
   done: false,
   fetching: false,
   acc: 0,
+
+  reset: () =>
+    set({
+      status: "idle",
+      error: null,
+      session: null,
+      steps: [],
+      cursor: 0,
+      playing: false,
+      done: false,
+      fetching: false,
+      acc: 0,
+    }),
 
   start: async (req) => {
     set({
@@ -86,11 +101,12 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
         done: batch.done,
         fetching: false,
         error: null,
-        // The real run length arrives with the batches.
-        session:
-          s.session && batch.totalSteps
-            ? { ...s.session, totalSteps: batch.totalSteps }
-            : s.session,
+        // The real run length and the data notice arrive with the batches.
+        session: s.session && {
+          ...s.session,
+          totalSteps: batch.totalSteps ?? s.session.totalSteps,
+          dataNotice: batch.dataNotice ?? s.session.dataNotice,
+        },
       }));
     } catch (e) {
       if (get().session?.sessionId !== session.sessionId) return;

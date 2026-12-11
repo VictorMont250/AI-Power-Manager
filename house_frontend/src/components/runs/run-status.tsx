@@ -1,47 +1,25 @@
-
 import type { RunStatus as RunStatusType } from "@/types/run";
 
 type Props = {
   status: RunStatusType;
 };
 
-const statusConfig: Record<
-  RunStatusType,
-  { label: string; className: string }
-> = {
-  pending: {
-    label: "Pending",
-    className: "bg-gray-100 text-gray-700",
-  },
-  running: {
-    label: "Running",
-    className: "bg-blue-100 text-blue-700",
-  },
-  completed: {
-    label: "Completed",
-    className: "bg-green-100 text-green-700",
-  },
-  failed: {
-    label: "Failed",
-    className: "bg-red-100 text-red-700",
-  },
-  cancelled: {
-    label: "Cancelled",
-    className: "bg-gray-100 text-gray-700",
-  },
-  interrupted: {
-    label: "Interrupted",
-    className: "bg-orange-100 text-orange-700",
-  },
+const statusConfig: Record<RunStatusType, { label: string; dot: string; text: string }> = {
+  pending: { label: "Pending", dot: "bg-muted", text: "text-muted" },
+  running: { label: "Running", dot: "bg-cool", text: "text-cool" },
+  completed: { label: "Completed", dot: "bg-ok", text: "text-ok" },
+  failed: { label: "Failed", dot: "bg-bad", text: "text-bad" },
+  cancelled: { label: "Cancelled", dot: "bg-muted", text: "text-muted" },
+  interrupted: { label: "Interrupted", dot: "bg-heat", text: "text-heat" },
 };
 
 export default function RunStatus({ status }: Props) {
-  const config = statusConfig[status];
+  // An unknown status from another team is shown as it is, not a crash.
+  const config = statusConfig[status] ?? { label: status, dot: "bg-muted", text: "text-muted" };
 
   return (
-    <span
-      className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${config.className}`}
-    >
+    <span className={`inline-flex items-center gap-2 text-sm ${config.text}`}>
+      <span className={`h-2 w-2 rounded-full ${config.dot}`} aria-hidden="true" />
       {config.label}
     </span>
   );

@@ -3,12 +3,8 @@
 import { useEffect, useState } from "react";
 import { getScenarios } from "@/lib/api";
 import { usePlayback } from "@/state/playback";
-import { selectDisplayState } from "@/state/display";
-import SceneClient from "./SceneClient";
-import PlayControls from "./PlayControls";
-import RunTotals from "./RunTotals";
-import TracePanel from "./TracePanel";
 import { DEFAULT_POLICY } from "./ScenarioPicker";
+import SimulatorView from "./SimulatorView";
 
 type Props = {
   seed: number;
@@ -16,9 +12,8 @@ type Props = {
   policyVersion?: string;
 };
 
-/** Plays one run: loads it when the page opens, shows the house and the trace. */
+/** Plays one run: loads it when the page opens, then shows the simulator screen. */
 export default function RunPlayer({ seed, scenarioId, policyVersion }: Props) {
-  const state = usePlayback(selectDisplayState);
   const storeError = usePlayback((s) => s.error);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -42,23 +37,15 @@ export default function RunPlayer({ seed, scenarioId, policyVersion }: Props) {
       .catch((e: Error) => !cancelled && setLoadError(e.message));
     return () => {
       cancelled = true;
-      usePlayback.getState().pause();
+      usePlayback.getState().reset();
     };
   }, [scenarioId, seed, policyVersion]);
 
   const error = storeError ?? loadError;
   return (
-    <div className="flex flex-col">
-      {error && <p className="p-3 text-sm text-red-600">Could not load this run: {error}</p>}
-      <PlayControls />
-      <RunTotals />
-      <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
-        {/* The canvas needs a parent with a real height. */}
-        <div className="h-[70vh] w-full">
-          <SceneClient state={state} />
-        </div>
-        <TracePanel />
-      </div>
+    <div className="flex flex-col gap-4">
+      {error && <p className="text-sm text-bad">Could not load this run: {error}</p>}
+      <SimulatorView />
     </div>
   );
 }

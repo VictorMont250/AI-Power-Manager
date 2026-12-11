@@ -1,25 +1,25 @@
 "use client";
 
-import SceneClient from "@/components/scene/SceneClient";
-import PlaybackBar from "@/components/scene/PlaybackBar";
-import RunTotals from "@/components/scene/RunTotals";
-import TracePanel from "@/components/scene/TracePanel";
+import { useEffect } from "react";
 import { usePlayback } from "@/state/playback";
-import { selectDisplayState } from "@/state/display";
+import PageHeader from "@/components/ui/page-header";
+import ScenarioPicker from "@/components/scene/ScenarioPicker";
+import SimulatorView from "@/components/scene/SimulatorView";
 
 export default function DemoPage() {
-  const state = usePlayback(selectDisplayState);
+  // Start empty: a run opened on another page must not show up here.
+  useEffect(() => {
+    usePlayback.getState().reset();
+    return () => usePlayback.getState().reset();
+  }, []);
+
   return (
-    <div className="flex flex-col">
-      <PlaybackBar />
-      <RunTotals />
-      <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
-        {/* The canvas needs a parent with a real height. */}
-        <div className="h-[70vh] w-full">
-          <SceneClient state={state} />
-        </div>
-        <TracePanel />
-      </div>
-    </div>
+    <>
+      <PageHeader
+        title="Live simulator"
+        subtitle="Pick a scenario and policy, then watch the house hour by hour."
+      />
+      <SimulatorView toolbar={<ScenarioPicker />} />
+    </>
   );
 }

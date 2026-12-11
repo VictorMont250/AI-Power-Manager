@@ -37,6 +37,7 @@ export async function GET(request: Request, { params }: Context) {
   let steps: StepResult[];
   let totalSteps: number;
   let done: boolean;
+  let dataNotice: string;
 
   const run = parseRunSessionId(sessionId);
   const mock = parseMockSessionId(sessionId);
@@ -47,6 +48,7 @@ export async function GET(request: Request, { params }: Context) {
       // The backend does not stop at the end of the run, so drop anything past it.
       steps = result.steps.filter((step) => step.step < totalSteps);
       done = result.done;
+      dataNotice = result.dataNotice;
     } catch (error) {
       return NextResponse.json(
         { error: `backend error: ${(error as Error).message}` },
@@ -58,6 +60,7 @@ export async function GET(request: Request, { params }: Context) {
     totalSteps = all.length;
     steps = all.slice(from, from + count);
     done = from + steps.length >= totalSteps;
+    dataNotice = "Mock data: made up by the frontend so the screens can be built. Not from the backend.";
   } else {
     return NextResponse.json(
       { error: `unknown session '${sessionId}'` },
@@ -73,6 +76,7 @@ export async function GET(request: Request, { params }: Context) {
     nextStep,
     done,
     totalSteps,
+    dataNotice,
   };
   return NextResponse.json(batch);
 }

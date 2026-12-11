@@ -178,6 +178,7 @@ export const SessionSchema = z.object({
   seed: z.number().int(),
   startDate: z.string().optional(),
   totalSteps: z.number().int().positive().optional(), // filled in from the first batch
+  dataNotice: z.string().optional(), // says where the data comes from; filled in from the first batch
 });
 export type Session = z.infer<typeof SessionSchema>;
 
@@ -189,6 +190,7 @@ export const StepsBatchSchema = z.object({
   nextStep: z.number().int().nonnegative(),
   done: z.boolean(),
   totalSteps: z.number().int().positive().optional(),
+  dataNotice: z.string().optional(),
 });
 export type StepsBatch = z.infer<typeof StepsBatchSchema>;
 
@@ -213,3 +215,11 @@ export const PolicyListSchema = z.object({
   ),
 });
 export type PolicyList = z.infer<typeof PolicyListSchema>;
+
+/* ---------- app health ---------- */
+
+export const HealthSchema = z.object({
+  mode: z.enum(["mock", "backend"]),
+  ok: z.boolean(),
+});
+export type Health = z.infer<typeof HealthSchema>;

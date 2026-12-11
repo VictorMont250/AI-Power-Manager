@@ -1,7 +1,10 @@
 import type { ZodType } from "zod";
+import { RunMetricsSchema } from "@/types/metrics";
+import type { RunMetrics } from "@/types/metrics";
 import { mockRuns } from "@/lib/mock_data";
 import type { Run } from "@/types/run";
 import {
+  HealthSchema,
   PolicyListSchema,
   ScenarioListSchema,
   SessionSchema,
@@ -9,6 +12,7 @@ import {
 } from "@/types/simulation";
 import type {
   CreateSessionRequest,
+  Health,
   PolicyList,
   ScenarioList,
   Session,
@@ -83,4 +87,12 @@ export function getScenarios(): Promise<ScenarioList> {
 
 export function getPolicies(): Promise<PolicyList> {
   return request("/policies", PolicyListSchema);
+}
+
+export function getRunMetrics(runId: string): Promise<RunMetrics> {
+  return request(`/runs/${encodeURIComponent(runId)}/metrics`, RunMetricsSchema);
+}
+
+export function getHealth(): Promise<Health> {
+  return request("/health", HealthSchema);
 }

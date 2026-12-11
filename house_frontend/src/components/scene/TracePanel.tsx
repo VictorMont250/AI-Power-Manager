@@ -18,15 +18,15 @@ function roomLine(room: RoomState): string {
     `${room.indoorTempC.toFixed(1)} °C`,
     room.occupied ? "occupied" : "empty",
     room.lightOn ? "light on" : "light off",
-    `HVAC ${room.hvac.mode} → ${room.hvac.targetC} °C${room.hvac.running ? " (running)" : ""}`,
+    `HVAC ${room.hvac.mode}, target ${room.hvac.targetC} °C${room.hvac.running ? " (running)" : ""}`,
   ];
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-1">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</h3>
+      <h3 className="text-sm font-medium text-muted">{title}</h3>
       {children}
     </section>
   );
@@ -35,32 +35,29 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 /** What happened at the current step: saw, asked for, validation, result. */
 export default function TracePanel() {
   const step = usePlayback(selectCurrent);
-  if (!step) return <p className="p-3 text-sm text-gray-500">Start a run to see each decision.</p>;
+  if (!step) return <p className="text-sm text-muted">Start a run to see each decision.</p>;
 
   const { state, decision, validation, outcome } = step;
   const rejected = validation.status === "rejected";
 
   return (
-    <div className="flex flex-col gap-4 p-3 text-sm">
-      <Section title={`Step ${step.step + 1} · ${state.simulation.timestamp.slice(0, 16).replace("T", " ")}`}>
+    <div className="flex flex-col gap-4 text-sm">
+      <Section title="The policy saw">
         <p>
           Outdoor {state.simulation.outdoorTempC.toFixed(1)} °C
-          {state.electricity && ` · ${(state.electricity.pricePerKwh * 100).toFixed(1)}¢/kWh`}
-          {" · "}
+          {state.electricity && `, ${(state.electricity.pricePerKwh * 100).toFixed(1)}¢/kWh`}
+          {", "}
           {state.household.anyoneHome ? "someone home" : "nobody home"}
         </p>
-      </Section>
-
-      <Section title="The policy saw">
         {(Object.keys(ROOM_NAMES) as RoomId[]).map((id) => (
-          <p key={id}>
-            <b>{ROOM_NAMES[id]}</b> {roomLine(state.rooms[id])}
+          <p key={id} className="text-muted">
+            <span className="text-ink">{ROOM_NAMES[id]}</span> {roomLine(state.rooms[id])}
           </p>
         ))}
       </Section>
 
       <Section title={`The policy asked for (${decision.policyVersion})`}>
-        {decision.rationale && <p className="italic text-gray-600">{decision.rationale}</p>}
+        {decision.rationale && <p className="italic text-muted">{decision.rationale}</p>}
         {decision.commands.length === 0 ? (
           <p>No changes.</p>
         ) : (
@@ -73,13 +70,13 @@ export default function TracePanel() {
       </Section>
 
       <Section title="Validation">
-        <p className={rejected ? "font-semibold text-red-600" : "text-green-700"}>
+        <p className={rejected ? "font-medium text-bad" : "text-ok"}>
           {rejected ? "Rejected: nothing was applied" : "Accepted"}
         </p>
         {(validation.failedCommands ?? []).map((f, i) => {
           const parsed = CommandSchema.safeParse(f.command);
           return (
-            <p key={i} className="text-red-600">
+            <p key={i} className="text-bad">
               {parsed.success ? `${describe(parsed.data)}: ` : ""}
               {f.message}
             </p>
@@ -89,14 +86,10 @@ export default function TracePanel() {
 
       <Section title={rejected ? "Result (nothing applied, house unchanged)" : "Result"}>
         <p>
-          {outcome.totalKwh.toFixed(2)} kWh · ${outcome.costIncrementCad.toFixed(3)} this hour
+          {outcome.totalKwh.toFixed(2)} kWh, ${outcome.costIncrementCad.toFixed(3)} this hour
         </p>
-        <p>
-          Heating {outcome.energy.heatingKwh.toFixed(2)} · cooling{" "}
-          {outcome.energy.coolingKwh.toFixed(2)} · lighting {outcome.energy.lightingKwh.toFixed(2)} kWh
-        </p>
-        <p>
-          Comfort: living {outcome.comfort.living ?? "n/a (empty)"} · bedroom{" "}
+        <p className="text-muted">
+          Comfort: living {outcome.comfort.living ?? "n/a (empty)"}, bedroom{" "}
           {outcome.comfort.bedroom ?? "n/a (empty)"}
         </p>
       </Section>

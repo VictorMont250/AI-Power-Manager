@@ -3,11 +3,21 @@
 import { useEffect, useState } from "react";
 import { getPolicies, getScenarios } from "@/lib/api";
 import { usePlayback } from "@/state/playback";
+import { btnPrimary, field } from "@/components/ui/styles";
 import type { PolicyList, ScenarioList } from "@/types/simulation";
 
 export const DEFAULT_POLICY = "rule-baseline-mvp-001";
 
-/** Scenario and seed picker with a Start/Restart button. Used on /demo. */
+function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1 text-xs text-muted">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+/** Scenario, policy, start date and seed, with a Start/Restart button. Used on /demo. */
 export default function ScenarioPicker() {
   const { status, error, session } = usePlayback();
   const [scenarios, setScenarios] = useState<ScenarioList["scenarios"]>([]);
@@ -36,42 +46,38 @@ export default function ScenarioPicker() {
   const loaded = status === "ready" && session !== null;
 
   return (
-    <div className="flex flex-wrap items-center gap-3 p-3 text-sm">
-      <label className="flex items-center gap-2">
-        Scenario
-        <select value={scenarioId} onChange={(e) => setScenarioId(e.target.value)}>
+    <div className="flex flex-wrap items-end gap-4">
+      <Labeled label="Scenario">
+        <select className={field} value={scenarioId} onChange={(e) => setScenarioId(e.target.value)}>
           {scenarios.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
             </option>
           ))}
         </select>
-      </label>
-      <label className="flex items-center gap-2">
-        Policy
-        <select value={policyVersion} onChange={(e) => setPolicyVersion(e.target.value)}>
+      </Labeled>
+      <Labeled label="Policy">
+        <select className={field} value={policyVersion} onChange={(e) => setPolicyVersion(e.target.value)}>
           {policies.map((p) => (
             <option key={p.policyVersion} value={p.policyVersion} title={p.description}>
               {p.label}
             </option>
           ))}
         </select>
-      </label>
-      <label className="flex items-center gap-2">
-        Start date
-        <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-      </label>
-      <label className="flex items-center gap-2">
-        Seed
+      </Labeled>
+      <Labeled label="Start date">
+        <input className={field} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+      </Labeled>
+      <Labeled label="Seed">
         <input
+          className={`${field} w-24`}
           type="number"
           value={seed}
           onChange={(e) => setSeed(Math.trunc(Number(e.target.value)))}
-          className="w-20"
         />
-      </label>
+      </Labeled>
       <button
-        className="rounded bg-blue-600 px-3 py-1 text-white disabled:opacity-50"
+        className={btnPrimary}
         disabled={!scenarioId || status === "loading"}
         onClick={() =>
           void usePlayback.getState().start({
@@ -82,9 +88,9 @@ export default function ScenarioPicker() {
           })
         }
       >
-        {loaded ? "Restart" : "Start"}
+        {loaded ? "Restart run" : "Start run"}
       </button>
-      {(error || loadError) && <span className="text-red-600">{error ?? loadError}</span>}
+      {(error || loadError) && <span className="text-sm text-bad">{error ?? loadError}</span>}
     </div>
   );
 }
