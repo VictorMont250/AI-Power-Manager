@@ -69,15 +69,31 @@ When runnable modules are added, invoke them with `python -m` from the
 | Area | Responsibility |
 |---|---|
 | `configs/` | Versioned values for comfort bands, safety limits, setpoints, tariff assumptions, reward weights, normalization, seeds, and training parameters. Validate configuration before use. |
-| `src/schemas/` | RL-owned, versioned observation/action schemas and normalization manifests. Keep the PPO action schema provisional until the related MVP decisions are approved. Public schemas that the backend and frontend share should live in a shared-contract location, not be independently redefined here. |
-| `src/env/` | Gymnasium adapter that translates authoritative simulator states and actions to the RL algorithm interface, and calculates the RL reward from approved simulator outcomes and criteria. `src/env/observation_mapper.py` is the separate mapper owned by the RL Agent/training team. Use descriptive names for reward components and weights in code (for example, `discomfort_penalty` and `discomfort_weight`), not abbreviated formula symbols. Keep components separately inspectable. Do not reimplement simulator transitions, schedules, device dynamics, energy use, or safety constraints. Do not include API or persistence logic. |
-| `src/decode/` | After the PPO action contract is approved, deterministically convert the internal action and current control state into the MVP `policy-decision-v1` shape: complete requested state plus commands for changed controls only. Preserve the raw action and reject or report invalid actions explicitly; do not silently rewrite them. |
+| `src/schemas/` | RL-owned, versioned observation/action schemas and normalization manifests. The internal `action-space-v1` is approved by MVP §4. Keep public schemas shared by Backend and Frontend in their shared-contract source; do not redefine them here. |
+| `src/env/` | Gymnasium adapter that translates authoritative simulator states/actions to the RL algorithm interface and consumes the simulator-provided reward. `src/env/observation_mapper.py` is the separate mapper owned by the RL Agent/training team. Do not reimplement simulator transitions, schedules, device dynamics, reward calculation, energy use, or safety constraints. Do not include API or persistence logic. |
+| `src/decode/` | Deterministically decode internal `action-space-v1` values against current controls. The decoder may produce the proposed `policy-decision-v1` shape, but public command fields and update semantics remain subject to Backend/Simulator approval. Preserve the raw action and reject invalid internal actions; do not silently rewrite them. |
 | `src/baseline/` | Simple or rule-based policies used for comparison against learned policies. Keep them independent of the PPO training implementation. |
 | `src/train/` | PPO configuration and training, seed control, MLflow tracking, metrics, and checkpoint creation. |
 | `src/eval/` | Separate training/validation/test evaluation, metrics, and baseline comparisons, including the initially planned 50 fixed held-out test seeds. Evaluation-only metrics must not enter policy observations. |
 | `src/release/` | Package trained models with compatible observation manifests, normalization statistics, configuration/version metadata, and checkpoint references. This folder does not train models. |
 | `tests/` | Tests for each implemented module, schema compatibility, reproducibility, and project infrastructure. |
 | `reports/` | Generated reports, charts, and summaries. These are outputs, not source modules. |
+
+`src/baseline/rule_based.py` contains a development-only rule baseline. It
+consumes the same normalized `observation-v1` vector as PPO and returns the
+approved six-component `action-space-v1` action. Its defaults mirror the API
+demo policy: occupied rooms use their day/night normal target, vacant rooms
+while someone is home use a 2 °C setback, and a vacant house uses the 16 °C
+away floor. Lights turn on only in occupied rooms during configured lighting
+hours. HVAC heats or cools outside the 0.5 °C deadband; inside it, the policy
+keeps the current mode if HVAC is running and otherwise requests `off`. Default
+targets and lighting hours match the current API demo settings. All parameters
+for this rule policy are configurable. The internal `action-space-v1` encoding
+is approved; baseline parameters remain development assumptions, and the
+simulator, reward, evaluation, training-permission, and public-command
+contracts remain open. Supply the same saved normalization statistics used by
+the observation mapper. This policy does not implement simulator dynamics,
+reward calculation, command execution, or PPO.
 
 ### Responsibilities not yet represented by a folder
 
@@ -114,9 +130,16 @@ Dependency rules:
   depend on training or release code.
 - The decoder depends on the internal action and public command definitions,
   not on PPO implementation details.
-- Public command semantics follow section 4 of `MVP_REQUIREMENTS.md`. Do not
-  finalize the PPO action encoding until the open action-space, setpoint, and
-  command-update decisions are approved.
+- Public command semantics follow section 4 of `MVP_REQUIREMENTS.md`. The
+  internal `action-space-v1` is approved; public target validation and
+  command-update decisions remain open until Backend and Simulator/environment
+  confirm them.
+- PPO pipeline scaffolding is owned by `src/train/`. It validates the approved
+  internal action dimensions, creates SB3 callbacks/checkpoints, wraps
+  model save/load, and prepares MLflow runs. It must not start training or
+  assume approved observations/rewards/simulator/episode specifications.
+  `PPOTrainingPipeline.train()` is intentionally guarded by explicit approval
+  flags and remains blocked by default.
 - Training depends on the environment, schemas, configuration, and model
   persistence/release interfaces.
 - Evaluation depends on the environment, schemas, configuration, baselines, and
@@ -134,12 +157,23 @@ Dependency rules:
 ### Simulation and training
 
 The authoritative simulator defined by `MVP_REQUIREMENTS.md` provides state
-transitions and outcomes for both training and evaluation. The Gymnasium
-adapter translates simulator states and actions to the RL algorithm
-interface; it must not reproduce simulator dynamics. RL training uses PPO
-through Stable-Baselines3 and calculates rewards from approved simulator
-outcomes. It records configuration, seeds, dependency versions, reward
-version, metrics, and checkpoints.
+transitions, safety enforcement, energy use, and reward for training,
+evaluation, and demo. The Simulator/environment team owns and maintains this
+implementation; Backend owns public command validation and session
+orchestration. The Gymnasium adapter translates simulator states and actions
+to the RL algorithm interface and consumes the simulator's scalar reward; it
+must not reproduce simulator dynamics or calculate a competing reward.
+Training records configuration, seeds, dependency versions, reward version,
+metrics, and checkpoints.
+
+The required simulator boundary is documented in
+[`MVP_REQUIREMENTS.md`](../../MVP_REQUIREMENTS.md#authoritative-simulator-boundary):
+seeded `reset` returns the initial `house-state-v1` state and info; `step`
+accepts validated commands and returns the next state, scalar reward,
+`terminated`, `truncated`, and info. The interface shape is set, but the
+maintained simulator, concrete command/info types, scenario options, cadence,
+terminal conditions, and failure/rollback behavior still require
+Simulator/environment and Backend confirmation.
 
 The policy observation contains only the agreed state features. Do not include
 evaluation-only comfort scores, bills, cumulative rewards, or future occupancy
@@ -156,21 +190,22 @@ metrics back into policy observations.
 
 Inference is a serving boundary over a released model, not a training job. It
 accepts a canonical observation, applies the matching saved normalization
-statistics, produces a deterministic action when requested, and—once the PPO
-action contract is approved—decodes that action according to the MVP's
-`policy-decision-v1` semantics. It does not execute commands, change
-application state, or expose PPO/SB3-specific types to the frontend.
+statistics, produces a deterministic action when requested, and decodes that
+action using approved internal `action-space-v1`. Public command serialization
+and update semantics remain pending Backend/Simulator approval. Inference does
+not execute commands, change application state, or expose PPO/SB3-specific
+types to the frontend.
 
 ## Backend, frontend, and shared-contract boundaries
 
 ### Backend
 
-The backend owns application APIs, application and device state, persistence,
-command validation and execution, and the final authority for device safety. It
-provides state to the observation-builder boundary and receives the agent's
-public command recommendations. The Gymnasium adapter uses the authoritative
-simulator's transitions and safety constraints; it does not duplicate them.
-The backend independently validates commands before execution.
+The backend owns application APIs, application state, persistence, public
+command validation, and session orchestration. It provides state to the
+observation-builder boundary and receives the agent's public command
+recommendations. The Simulator/environment owns physical transitions and
+safety enforcement. The Gymnasium adapter uses the authoritative simulator's
+transitions and safety constraints; it does not duplicate them.
 
 ### Frontend
 
@@ -192,12 +227,13 @@ command objects are independent of PPO and SB3.
 
 ### Decision boundaries
 
-The initial values are configurable assumptions, not final system decisions:
+The following assumptions and decisions have different approval status:
 
 - Awake-and-occupied comfort band: 20–23 °C.
 - Sleeping comfort band: 17–20 °C.
-- Setpoint validation range: 15–30 °C in 0.5 °C increments (temporary,
-  configurable development assumption; not a comfort or safety limit).
+- Approved internal `action-space-v1` HVAC setpoints: 16–28 °C in 0.5 °C
+  increments. This does not finalize public command validation or simulator
+  target semantics.
 - Approved initial reward weights: discomfort 1.0, energy cost 0.3, lighting
   0.5, and equipment switching 0.1. The legacy invalid-action weight of 1.0
   is not part of the current MVP formula.
