@@ -128,3 +128,33 @@ team decides:
 - `evaluation_manifest.yaml` - template for recording runs
 - `scorecard.md` - the final project scorecard
 - `required_data.md` - required data format for each run
+- `scorecard.py` - computes scorecard-v1 metrics from a recorded trajectory
+- `test_scorecard.py` - hand-computed tests for the scorecard computation
+
+## Scorecard computation
+
+`scorecard.py` computes the `scorecard-v1` metrics from a recorded
+trajectory, so every policy (fixed baseline, rule-based, trained agent) is
+scored by the same code:
+
+- Energy use (kWh) and energy cost (CAD)
+- Discomfort below / above the comfort band (degC*h, per room, using the
+  occupancy state at each step: occupied 20-23 C, sleeping 17-20 C,
+  unoccupied/away minimum 15 C with no maximum)
+- Lighting waste (room-hours with a light on in an unoccupied room)
+- HVAC switching starts (off -> heat/cool/fan transitions per room)
+- Invalid / rejected actions (counted, not a reward term)
+- Total reward: negative weighted sum of the normalized terms
+  (weights discomfort 1.0, energy 0.3, lighting 0.5, switching 0.1;
+  normalization discomfort 2 degC*h, energy 1 CAD, lighting 1 room-hour,
+  switching 2 starts; no clipping)
+
+Input is one record per simulator step in the format documented in
+`scorecard.py` (see also `required_data.md`). The module is pure standard
+library with no simulator dependency, and it raises on malformed records
+instead of silently scoring them.
+
+Run the tests (expected values are hand-computed from the approved reward):
+
+    python evaluation/test_scorecard.py
+    # or: python -m pytest evaluation/test_scorecard.py
