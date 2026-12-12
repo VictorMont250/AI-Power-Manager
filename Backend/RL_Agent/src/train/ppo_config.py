@@ -22,6 +22,8 @@ class MLflowConfig:
     tracking_uri: str
     experiment_name: str
     run_name: str | None
+    policy_version: str | None
+    scenario_id: str | None
 
 
 @dataclass(frozen=True)
@@ -188,6 +190,14 @@ def _optional_positive_int(value: object, name: str) -> int | None:
     return _positive_int(value, name)
 
 
+def _optional_identifier(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string or null")
+    return value.strip()
+
+
 def _nonnegative_int(value: object, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, Integral):
         raise ValueError(f"{name} must be an integer")
@@ -271,6 +281,12 @@ def PPOConfig_from_mapping(data: Mapping[str, Any]) -> PPOConfig:
     experiment_name = str(mlflow.get("experiment_name", "")).strip()
     run_name_value = mlflow.get("run_name")
     run_name = None if run_name_value is None else str(run_name_value).strip()
+    policy_version = _optional_identifier(
+        mlflow.get("policy_version"), "mlflow.policy_version"
+    )
+    scenario_id = _optional_identifier(
+        mlflow.get("scenario_id"), "mlflow.scenario_id"
+    )
     if not tracking_uri:
         raise ValueError("mlflow.tracking_uri must not be empty")
     if not experiment_name:
@@ -312,6 +328,8 @@ def PPOConfig_from_mapping(data: Mapping[str, Any]) -> PPOConfig:
             tracking_uri=tracking_uri,
             experiment_name=experiment_name,
             run_name=run_name or None,
+            policy_version=policy_version,
+            scenario_id=scenario_id,
         ),
         training_gate=TrainingGateConfig(
             allow_training=_boolean(

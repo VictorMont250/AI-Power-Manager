@@ -28,6 +28,8 @@ mlflow:
   tracking_uri: "sqlite:///./reports/mlflow.db"
   experiment_name: "smart-home-rl-offline"
   run_name: null
+  policy_version: null
+  scenario_id: null
 
 training_gate:
   allow_training: true

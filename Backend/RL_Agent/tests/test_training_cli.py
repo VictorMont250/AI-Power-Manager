@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from src.train.cli import main
 from src.train.offline_environment import create_environment
 from src.train.pipeline import PPOTrainingPipeline
 from src.train.ppo_config import PPOConfig_from_mapping, load_ppo_config
+from src.train.mlflow_tracking import MLflowRun
 from src.env.smart_home_env import SmartHomeEnv
 
 
@@ -124,6 +126,7 @@ class _FakeMLflowRun:
     def __init__(self, config: Any) -> None:
         self.config = config
         self.params: dict[str, Any] = {}
+        self.stop_reasons: list[str] = []
         self.__class__.instances.append(self)
 
     def __enter__(self) -> "_FakeMLflowRun":
@@ -135,6 +138,9 @@ class _FakeMLflowRun:
 
     def log_params(self, params: dict[str, Any]) -> None:
         self.params.update(params)
+
+    def log_stop_reason(self, stop_reason: str) -> None:
+        self.stop_reasons.append(stop_reason)
 
     def log_artifact(self, file_path: str | Path) -> None:
         self.params["final_model"] = Path(file_path)
@@ -166,7 +172,7 @@ def test_cli_runs_only_an_explicit_approved_configuration(
         captured["callbacks"] = callbacks
         captured["total_timesteps"] = self.config.total_timesteps
         captured["environment"] = self.env
-        return object()
+        return type("TrainedModel", (), {"num_timesteps": 3000})()
 
     def fake_save_model(
         self: PPOTrainingPipeline,
@@ -207,6 +213,42 @@ def test_cli_runs_only_an_explicit_approved_configuration(
     assert _FakeMLflowRun.instances[-1].params["final_model"] == (
         final_model.with_suffix(".zip")
     )
+    assert _FakeMLflowRun.instances[-1].stop_reasons == ["max_steps_reached"]
+
+
+def test_cli_does_not_log_stop_reason_before_timestep_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "ppo.yaml"
+    _write_config(config_path, approved=True, total_timesteps=3000)
+    monkeypatch.setattr("src.train.cli.MLflowRun", _FakeMLflowRun)
+    monkeypatch.setattr(
+        PPOTrainingPipeline,
+        "train",
+        lambda self, *, callbacks=None: type(
+            "TrainedModel", (), {"num_timesteps": 2048}
+        )(),
+    )
+    monkeypatch.setattr(
+        PPOTrainingPipeline,
+        "save_model",
+        lambda self, path: Path(path).with_suffix(".zip"),
+    )
+
+    result = main(
+        [
+            "--config",
+            str(config_path),
+            "--env-factory",
+            "src.train.offline_environment:create_environment",
+            "--final-model",
+            str(tmp_path / "final_model"),
+        ]
+    )
+
+    assert result == 0
+    assert _FakeMLflowRun.instances[-1].stop_reasons == []
 
 
 def test_cli_blocks_unapproved_configuration_before_loading_factory(
@@ -324,6 +366,74 @@ def test_config_helpers_support_explicit_timestep_and_mlflow_params() -> None:
     assert updated.total_timesteps == 3000
     assert updated.mlflow.run_name == "smoke-test"
     assert updated.mlflow_params()["ppo.total_timesteps"] == 3000
+
+
+def test_mlflow_run_logs_frontend_metadata_and_stop_reason_before_finalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = PPOConfig_from_mapping(
+        deepcopy(_config_mapping(approved=True, total_timesteps=3000))
+    )
+    config = replace(
+        config,
+        mlflow=replace(
+            config.mlflow,
+            policy_version="configured-policy",
+            scenario_id="configured-scenario",
+        ),
+    )
+    logged_tags: list[dict[str, str]] = []
+    events: list[str] = []
+    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_tracking_uri", lambda uri: None)
+    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_experiment", lambda name: None)
+    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.start_run", lambda **kwargs: object())
+    monkeypatch.setattr(
+        "src.train.mlflow_tracking.mlflow.set_tags",
+        lambda tags: (logged_tags.append(dict(tags)), events.append("tags")),
+    )
+    monkeypatch.setattr(
+        "src.train.mlflow_tracking.mlflow.set_tag",
+        lambda key, value: (logged_tags.append({key: value}), events.append(key)),
+    )
+    monkeypatch.setattr(
+        "src.train.mlflow_tracking.mlflow.end_run",
+        lambda status: events.append(f"end:{status}"),
+    )
+
+    with MLflowRun(config) as run:
+        run.log_stop_reason("max_steps_reached")
+
+    assert logged_tags == [
+        {
+            "runType": "training",
+            "policyVersion": "configured-policy",
+            "scenarioId": "configured-scenario",
+        },
+        {"stopReason": "max_steps_reached"},
+    ]
+    assert events.index("stopReason") < events.index("end:FINISHED")
+
+
+def test_mlflow_run_omits_unconfigured_optional_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = PPOConfig_from_mapping(
+        deepcopy(_config_mapping(approved=True, total_timesteps=3000))
+    )
+    logged_tags: list[dict[str, str]] = []
+    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_tracking_uri", lambda uri: None)
+    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_experiment", lambda name: None)
+    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.start_run", lambda **kwargs: object())
+    monkeypatch.setattr(
+        "src.train.mlflow_tracking.mlflow.set_tags",
+        lambda tags: logged_tags.append(dict(tags)),
+    )
+    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.end_run", lambda status: None)
+
+    with MLflowRun(config):
+        pass
+
+    assert logged_tags == [{"runType": "training"}]
 
 
 def test_authoritative_offline_factory_returns_compatible_environment() -> None:

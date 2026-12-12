@@ -1,5 +1,6 @@
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import gymnasium as gym
 from mlflow.tracking import MlflowClient
@@ -264,6 +265,76 @@ def test_episode_metrics_callback_accepts_numpy_dones() -> None:
         ({"episode/reward": 12.5}, 64),
         ({"episode/length": 25.0}, 64),
     ]
+
+
+def test_episode_metrics_callback_logs_actual_sb3_value_loss() -> None:
+    collector = _MetricsCollector()
+
+    class FakeSB3Logger:
+        def __init__(self) -> None:
+            self.records: list[tuple[str, object]] = []
+
+        def record(self, key: str, value: object, **kwargs: object) -> None:
+            del kwargs
+            self.records.append((key, value))
+
+    sb3_logger = FakeSB3Logger()
+    callback = EpisodeMetricsCallback(collector)
+    callback._model = SimpleNamespace(logger=sb3_logger)
+    callback.num_timesteps = 128
+    callback._on_training_start()
+
+    sb3_logger.record("train/value_loss", 0.375)
+    callback._on_training_end()
+
+    assert sb3_logger.records == [("train/value_loss", 0.375)]
+    assert collector.values == [({"train/value_loss": 0.375}, 128)]
+
+
+def test_episode_metrics_callback_maps_authoritative_reward_components() -> None:
+    collector = _MetricsCollector()
+    callback = EpisodeMetricsCallback(collector)
+    callback.num_timesteps = 41
+    callback.locals = {
+        "dones": [False],
+        "infos": [
+            {
+                "reward_components": {
+                    "discomfort_penalty": 1.25,
+                    "lighting_penalty": 0.5,
+                    "energy_cost": 0.08,
+                    "equipment_switching_penalty": 2.0,
+                }
+            }
+        ],
+    }
+
+    assert callback._on_step() is True
+    assert collector.values == [
+        (
+            {
+                "reward/comfort": 1.25,
+                "reward/light": 0.5,
+                "reward/cost": 0.08,
+                "reward/cycling": 2.0,
+            },
+            41,
+        )
+    ]
+
+
+def test_episode_metrics_callback_omits_unavailable_reward_components() -> None:
+    collector = _MetricsCollector()
+    callback = EpisodeMetricsCallback(collector)
+    callback.num_timesteps = 42
+    callback.locals = {
+        "infos": [
+            {"reward_components": {"discomfort_penalty": 1.0}},
+        ],
+    }
+
+    assert callback._on_step() is True
+    assert collector.values == [({"reward/comfort": 1.0}, 42)]
 
 
 def test_mlflow_run_logs_params_metrics_and_artifacts(tmp_path: Path) -> None:

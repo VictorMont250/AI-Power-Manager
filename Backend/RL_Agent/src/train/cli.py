@@ -127,12 +127,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     with MLflowRun(config) as run:
         run.log_params(config.mlflow_params())
         callbacks = pipeline.build_callbacks(metrics_logger=run)
-        pipeline.train(callbacks=callbacks)
+        trained_model = pipeline.train(callbacks=callbacks)
+        reached_timestep_target = (
+            config.total_timesteps is not None
+            and trained_model.num_timesteps >= config.total_timesteps
+        )
         saved_path = pipeline.save_model(args.final_model)
         run.log_artifact(saved_path)
         checkpoint_directory = Path(config.checkpoint.save_path)
         if checkpoint_directory.is_dir():
             run.log_artifacts(checkpoint_directory)
+        if reached_timestep_target:
+            run.log_stop_reason("max_steps_reached")
 
     print(f"Saved PPO model to {saved_path}")
     return 0
