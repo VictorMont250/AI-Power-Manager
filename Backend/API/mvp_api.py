@@ -26,6 +26,7 @@ import json
 import math
 import os
 import urllib.parse
+from urllib.parse import parse_qs
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -739,7 +740,19 @@ def _history_via_sqlite(run_id):
         con.close()
 
 
-def training_runs():
+def _run_type(run):
+    """A run's type from its tags: the runType tag Victor's training
+          logger sets, or 'evaluation' for runs carrying Satya's evaluation
+              tag. None when a run carries neither."""
+      tags = run.get("tags") or {}
+      for key in ("runType", "runtype", "run_type", "type"):
+                if tags.get(key):
+                              return str(tags[key]).lower()
+                      if "evaluation" in tags:
+                                return "evaluation"
+                            return None
+
+def training_runs(runtype=None):
     """training-runs-v1: every run in the local MLflow store, newest
     first, with tags, params and each metric's latest value.
 
@@ -749,11 +762,13 @@ def training_runs():
     """
     src = _mlflow_source()
     if not src["available"]:
-        return {"schemaVersion": "training-runs-v1", "source": src,
+        return {"schemaVersion": "runs-v1", "source": src,
                 "runs": []}
     runs, reader = _read_runs()
+    if runtype:
+              runs = [r for r in runs if _run_type(r) == runtype.lower()]
     src["reader"] = reader
-    return {"schemaVersion": "training-runs-v1", "source": src,
+    return {"schemaVersion": "runs-v1", "source": src,
             "runs": runs}
 
 
@@ -775,7 +790,7 @@ def training_run_detail(run_id):
         history = _history_via_sqlite(run_id)
     if history is None:
         return 404, {"error": "unknown run '%s'" % run_id}
-    return 200, {"schemaVersion": "training-run-v1", "source": src,
+    return 200, {"schemaVersion": "run-v1", "source": src,
                  "run": run, "history": history}
 # --------------------------------------------------------------------------
 # HTTP surface
@@ -811,7 +826,7 @@ class H(BaseHTTPRequestHandler):
                                                     "inference-batch-v1",
                                                     "demo-step-v1",
                                                     "demo-run-v1",
-                                                    "training-runs-v1", "training-run-v1"]})
+                    "runs-v1", "run-v1"]})
           if u.path == "/api/mvp/policies":
                 return self._send(200, {"policies": policies()})
             if u.path == "/api/mvp/scenarios":
@@ -833,13 +848,15 @@ class H(BaseHTTPRequestHandler):
                     one("scenario", "routine"), int(one("step", "7")),
                     seed=int(one("seed", str(DEMO_SEED))),
                     start_date=one("startDate")))
-        if u.path == "/api/mvp/training/runs":
-    return self._send(200, training_runs())
-if u.path.startswith("/api/mvp/training/runs/"):
-    code, obj = training_run_detail(
-                        u.path.rsplit("/", 1)[-1])
-    return self._send(code, obj)
-  return self._send(404, {"error": "not found", "path": u.path})
+        if u.path == "/api/mvp/runs":
+                      q = parse_qs(u.query)
+                      run_id = (q.get("runId") or [None])[0]
+                      if run_id:
+                                        code, obj = training_run_detail(run_id)
+                                        return self._send(code, obj)
+                                    return self._send(200, training_runs(
+                                                      (q.get("runtype") or [None])[0]))
+return self._send(404, {"error": "not found", "path": u.path})
         except ValueError as e:
             return self._send(400, {"error": str(e)})
         except Exception as e:
