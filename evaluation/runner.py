@@ -1,76 +1,54 @@
 """Evaluation runner for AI Power Manager (evaluation lane).
 
-Runs one policy through the simulator environment, records a trajectory in
-the scorecard-v1 input format, computes the scorecard, and optionally logs
-the run to the shared local MLflow database.
+Runs one policy through the simulator environment, records a trajectory
+in scorecard-v1 input format, computes the scorecard, and logs the run
+to the shared local MLflow database.
 
 Loop (identical for both policies, so the comparison is fair):
 
-    env = create_environment()                 # Backend/RL_Agent, main
+    env = create_environment()                 # Backend/RL_Agent
     obs, info = env.reset(seed=42)
-    house_state = info["house_state"]
+    house_state = env.simulator.get_house_state_v1()
     for step in range(max_steps):
-        raw_action = policy_raw_action(...)    # baseline or PPO, see below
+        raw_action = policy(obs, house_state)  # baseline or PPO
         obs, reward, terminated, truncated, info = env.step(raw_action)
-        trajectory.append(translate_step(info, dt_hours=0.25))
-        house_state = info["house_state"]
+        house_state = env.simulator.get_house_state_v1()
+        trajectory.append(translate_step(house_state, info, ...))
     scorecard = compute_scorecard(trajectory)
 
 Policy adapters
 ---------------
-- Baseline: ``RuleBasedBaseline.predict(observation) -> raw_action``
-  (observation vector in, 6-component MultiDiscrete action out).
+- Baseline: ``RuleBasedBaseline.predict(observation, deterministic=True)``
+  returns ``(action, None)``; needs normalization means/stds mappings
+  over CONTINUOUS_FEATURES (identity stats match create_environment).
 - PPO: ``SmartHomeAgent.predict(house_state)["rawAction"]``
   (house-state-v1 dict in, agent-command-v1 dict out; PR #24).
 
-Both end at ``env.step(raw_action)``, so scenario, seed, step count, and
-trajectory recording are identical. Only the action source differs.
+Translation (verified against main Dec 12, 2026)
+------------------------------------------------
+house-state-v1 rooms is a dict {room_id: {occupied, indoorTempC,
+lightOn, hvac: {mode, targetC, running}}}; price is
+electricity.pricePerKwh. Simulator info keys: energy_kwh,
+variable_electricity_cost_cad, interval_duration_hours,
+reward_components. ``asleep`` is not exported in house-state-v1; the
+runner reads it from simulator.get_state() so sleeping rooms use the
+sleeping comfort band.
 
-Translation layer
------------------
-house-state-v1 is camelCase; scorecard-v1 is snake_case. Per step the
-runner records, from ``info["house_state"]`` and the simulator ``info``:
+Known gaps (documented, never hidden):
+1. hvac mode "auto" is not a scorecard-v1 mode; recorded as "fan"
+   placeholder for switching counts and counted in auto_hvac_steps.
+2. create_environment() hardcodes working_weekday, 15-minute steps,
+   max 100 steps. Canonical scenarios S1-S6 are not wired to the
+   simulator yet; ``scenario`` is a logging label. 100 x 15 min = 25 h;
+   a true week at 15-minute steps is 672 steps.
+3. Identity normalization stats; no VecNormalize artifact in PR #24.
+4. Scorecard JSON artifact is best-effort: a shared mlflow.db may
+   store artifact paths from another machine. Metrics/tags still log.
 
-- rooms: {roomId: {temp_c, occupancy, light_on, hvac_mode}}
-    tempC -> temp_c, lightOn -> light_on, hvacMode -> hvac_mode
-    occupied/asleep -> occupancy: "sleeping" if asleep, else
-    "occupied" if occupied, else "unoccupied"
-- energy_kwh           <- info["total_energy_kwh"]   (that step's kWh)
-- electricity_price_cad_per_kwh <- info["electricity_price_per_kwh"]
-- energy_cost_cad      <- info["energy_cost"]        (if present)
-- dt_hours             <- step_minutes / 60 (default 15 min -> 0.25)
-
-Known gaps (verified Dec 11, 2026; do not silently work around):
-1. ``asleep`` is on the simulator RoomState but is NOT exported in
-   house-state-v1. Without it, sleeping rooms are scored with the
-   occupied band (20-23 C) instead of the sleeping band (17-20 C).
-   Pass ``asleep_by_room`` (e.g. from ``simulator.get_state()``) to
-   ``translate_step`` / ``run_evaluation`` to score sleeping correctly;
-   the runner reports ``asleep_known=False`` in the result when it
-   could not.
-2. hvacMode can be "auto" in house-state-v1; scorecard-v1 accepts
-   off/heat/cool/fan only. "auto" is recorded as "fan" ONLY as a
-   switching-count placeholder and counted in ``auto_hvac_steps`` so
-   the approximation is visible, never hidden. (Open question for the
-   team: export the effective mode instead.)
-3. ``create_environment()`` hardcodes scenario working_weekday,
-   15-minute steps, max_episode_steps=100, price 0.2, outdoor 5 C.
-   Canonical scenarios S1-S6 are not wired to the simulator yet, so
-   ``scenario`` here is a label for logging, not simulator control.
-   100 steps x 15 min = 25 hours. A true week at 15-minute steps is
-   672 steps; 168 steps is one week only at hourly steps.
-4. Observation normalization stats are identity (mean 0, std 1) in the
-   offline factory and no VecNormalize artifact ships in PR #24.
-
-MLflow logging (as promised to the team Dec 11):
-same local sqlite DB the backend reads in PR #25
-(``Backend/RL_Agent/reports/mlflow.db``; run from repo root), tags
-runType=evaluation (PR #25 ``_run_type`` checks runType first, so
-``?runtype=evaluation`` matches), policyVersion, scenario; metrics total_reward, energy_kwh, energy_cost_cad,
-discomfort_total_c_hours, lighting_waste_room_hours,
-hvac_switching_starts, invalid_actions; full scorecard dict saved as
-a JSON artifact. MLflow import is optional: without it, logging is
-skipped and reported, never faked.
+MLflow: same local DB the backend reads in PR #25
+(Backend/RL_Agent/reports/mlflow.db, run from repo root), tags
+runType=evaluation (PR #25 filter checks runType first),
+policyVersion, scenario; scorecard metrics logged unfiltered.
 """
 
 from __future__ import annotations
@@ -82,7 +60,6 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 from evaluation.scorecard import Scorecard, compute_scorecard
 
 DEFAULT_SEED = 42
-DEFAULT_STEP_MINUTES = 15
 DEFAULT_TRACKING_URI = "sqlite:///Backend/RL_Agent/reports/mlflow.db"
 DEFAULT_EXPERIMENT = "smart-home-rl-offline"
 
@@ -232,7 +209,6 @@ def run_evaluation(
     scenario: str,
     seed: int = DEFAULT_SEED,
     max_steps: int = 100,
-    step_minutes: int = DEFAULT_STEP_MINUTES,
     asleep_provider: Optional[Callable[[], Mapping[str, bool]]] = None,
 ) -> EvaluationResult:
     """Run one policy for up to ``max_steps`` and score the trajectory.
