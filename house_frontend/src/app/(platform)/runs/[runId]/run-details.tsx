@@ -59,20 +59,13 @@ export default async function RunDetails({ params }: Props) {
 
       {run.runType === "evaluation" && run.metrics && <Scorecard metrics={run.metrics} />}
 
-      {run.runType === "evaluation" && (
-        <p className="mb-4 text-sm text-muted">
-          The replay below runs the demo simulator for this seed. It is a way to watch the house, and
-          does not reproduce this run&apos;s own trajectory.
-        </p>
-      )}
-
-      {run.runType === "evaluation" && (
-        <RunPlayer
-          seed={run.seed}
-          scenarioId={run.scenarioId}
-          policyVersion={run.policyVersion}
-        />
-      )}
+      <h2 className="mb-1 mt-8 text-lg font-semibold">Watch the house</h2>
+      <p className="mb-4 text-sm text-muted">
+        This replays the demo simulator for seed {run.seed}. It uses the backend&apos;s rule-based
+        baseline policy, so it shows how the house behaves, not what this run&apos;s own policy
+        learned.
+      </p>
+      <RunPlayer seed={run.seed} scenarioId={run.scenarioId} policyVersion={run.policyVersion} />
     </>
   );
 }

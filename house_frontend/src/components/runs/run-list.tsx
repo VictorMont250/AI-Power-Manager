@@ -1,10 +1,9 @@
 import Link from "next/link";
 import { formatWhen } from "@/lib/format";
-import type { Run } from "@/types/run";
+import type { Run, RunSummary } from "@/types/run";
 import RunStatus from "./run-status";
 
-type Props = {
-  runs: Run[];
+type Props = {runs: (RunSummary & Partial<Run>)[];
 };
 
 export default function RunList({ runs }: Props) {
@@ -38,7 +37,9 @@ export default function RunList({ runs }: Props) {
                 <RunStatus status={run.status} />
               </td>
               <td className="px-3 py-3 text-muted">{run.policyVersion ?? "none yet"}</td>
-              <td className="px-5 py-3 text-muted">{formatWhen(run.startedAt ?? run.createdAt)}</td>
+              <td className="px-5 py-3 text-muted">
+                {run.startedAt ?? run.createdAt ? formatWhen((run.startedAt ?? run.createdAt)!) : "n/a"}
+              </td>
             </tr>
           ))}
         </tbody>
