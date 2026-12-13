@@ -22,6 +22,8 @@ Two modes, chosen by one environment variable in `.env.local`:
 
 Restart `pnpm dev` after editing `.env.local`.
 
+On the backend side, `MLFLOW_DB_PATH` points at the MLflow SQLite file (default `Backend/RL_Agent/reports/mlflow.db`). Run the evaluation runner from the repo root with `PYTHONPATH=Backend/RL_Agent:. python3 -m evaluation.runner`, and install the `mlflow` package or it will not log.
+
 ## How data flows
 
 ```
@@ -40,9 +42,22 @@ Browser components  ->  lib/api.ts  ->  /api/* route handlers  ->  backend (or m
 | `POST /api/mvp/demo/run` | A batch of steps for a scenario, seed and optional start date |
 | `GET /api/mvp/scenarios` | Scenario picker |
 | `GET /api/mvp/policies` | Policy picker and the Policies page |
+| `GET /api/mvp/runs` | Run list (runs-v1). `?runId=<id>&maxPoints=300` returns one run with its metric history |
 | `GET /health` | The status line in the sidebar |
 
 A session id is just `run_<scenario>_<seed>[_<YYYY-MM-DD>]`. It encodes the run, so no server-side session store is needed.
+
+## Runs and MLflow
+
+The backend reads MLflow and the frontend never talks to MLflow itself. The training team's runs and the evaluation team's runs sit in the same MLflow experiment (`smart-home-rl-offline`).
+
+- The backend opens the SQLite file at `MLFLOW_DB_PATH`, which defaults to `Backend/RL_Agent/reports/mlflow.db`. If only `mlflow.zip` is there, the backend unpacks it when it starts (`unpack_mlflow_zip()` in `mvp_api.py`).
+- `src/lib/mlflow.ts` (server only) turns a backend run into our `Run` shape. `src/lib/runs.ts` has `listRuns()` and `findRun()`. With `BACKEND_URL` unset they return mock runs instead.
+- A run is a **training** run unless its `runType` tag says otherwise (or its name starts with "evaluation"). Seed comes from the `seed` tag or the `ppo.seed` param. Policy comes from the `policyVersion` tag, else the run name. Statuses map: SCHEDULED to pending, RUNNING to running, FINISHED to completed, FAILED to failed, KILLED to cancelled.
+- **Training runs** show progress, the reward chart, value loss, reward parts, and the settings. Metrics come from `/api/runs/[runId]/metrics`, which asks the backend for at most 300 points per metric (a full run is about 99 MB, so never ask for all of it). Metric names are in `types/metrics.ts`: `episode/reward`, `train/value_loss`, `reward/comfort|light|cost|cycling`.
+- **Evaluation runs** show a scorecard from the run's `metrics` (total reward, energy kWh, cost, discomfort, lighting waste, HVAC starts, invalid actions).
+- **Every run page** also has a "Watch the house" player. That replay is the demo simulator's rule-based policy for the run's seed. It is not the trained model. The page says so.
+- If the backend reports the database as missing, the dashboard shows an error that names `MLFLOW_DB_PATH` instead of an empty list.
 
 ## Where things live
 
@@ -59,12 +74,14 @@ src/
   components/
     layout/            sidebar nav, backend status
     ui/                Panel, PageHeader, shared class strings
-    runs/              stats strip, run table, status badge, line chart, training progress
+    runs/              stats strip, run table, status badge, line chart, training progress, scorecard
     scene/             everything about the simulator screen and the 3D house
     policies/
   lib/
     api.ts             the only place that fetches
     backend.ts         server only: BACKEND_URL, session id helpers, backend fetchers
+    mlflow.ts          server only: backend runs and metrics into our shapes
+    runs.ts            listRuns() and findRun(): backend or mock
     mock_*.ts          mock runs, mock sessions, mock training curves
     format.ts          date formatting (fixed to America/Halifax)
   state/
@@ -94,6 +111,7 @@ Run totals are summed on the frontend from the per-step `outcome`. The backend's
 
 - **Scene:** `Scene.tsx` (canvas, camera, controls), `House.tsx` (rooms, floors, labels), `Sky.tsx` (sun and background from the timestamp), `RoomLight.tsx`.
 - **Camera:** Tilted is the default and Top-down is a toggle. Switching glides the camera, then hands control back to orbiting.
+- **Speed:** one step is one simulated hour, so speed is hours per second. The picker offers 0.5, 1, 2, 4 and 8 h/s (the list is in `PlayControls.tsx`).
 - **Clock:** playback time only advances when `tick()` is called, and the render loop calls it every frame.
 - **Panels:** `RoomDetails` (one room at the current hour), `EnergyChart` (with a marker at the current hour), `RunTotals`, `TracePanel` (what the policy saw, asked for, validation, result).
 - **Store reset:** the playback store is global, so `/demo` and `RunPlayer` call `reset()` on the way in or out. Without it, one page shows another page's run.
@@ -104,8 +122,9 @@ Models are Kenney CC0 packs in `public/models/{building,furniture,character}`. C
 
 - `Model.tsx` measures each `.glb` and scales it to a size we choose, so file scale never matters.
 - `Furniture.tsx` is the placement table. To move or resize a piece, edit its line. Positions are metres from the middle of each room; `-z` is the back wall.
-- `Walls.tsx` tiles wall pieces along each wall, with windows, a front door and the doorway between rooms.
-- `Occupant.tsx` is the character. It stands in the occupied room and walks through the doorway at (x 1, z 0) when the person changes rooms. Animation files are `character/animations/idle.glb` and `walk.glb`.
+- Kenney `.glb` files point at `Textures/colormap.png`. Keep that file in a `Textures` folder next to the models, or they load untextured and the console reports a texture error.
+- `Walls.tsx` tiles wall pieces at their real sizes: `wall` and `door` are 2 m long, `window` and `doorWide` are 4 m. Pieces are long along z, so the code rotates them to run along each wall. Each run lists its pieces in order, and a warning is logged if they do not add up to the wall length. The back, left and right walls and the interior wall have the openings; the front wall is low so the camera can see in.
+- `Occupant.tsx` is the character. It stands in the occupied room and walks through the doorways when the person changes rooms: the interior door at (x 1, z 0) and the main door in the left wall at (x -5, z 0). When `household.anyoneHome` is false it walks out the main door and disappears, and when someone comes home it walks back in. Doorways are the `DOORS` list in that file. Animation files are `character/animations/idle.glb` and `walk.glb`; each holds a T-pose clip and the real clip, and the code picks the real one by name.
 - `ModelBoundary.tsx` means a missing file never breaks the scene: a missing piece is skipped, walls fall back to boxes, and the character falls back to a capsule. The console says which file failed ("A 3D model could not be loaded").
 
 ## Design tokens
@@ -119,11 +138,11 @@ Colours are defined once in the `@theme` block in `globals.css` and used as Tail
 - `ssr: false` is only allowed in a Client Component, which is why `SceneClient.tsx` exists.
 - Next 16: `params` in pages is a Promise.
 - Hooks that read the URL (`usePathname`) must sit inside `<Suspense>`.
+- Anything that fetches at request time (`listRuns()`, `findRun()`) must be awaited inside a component wrapped in `<Suspense>`. Otherwise Next stops with "uncached data during prerendering".
+- Do not change values returned by hooks (the React Compiler lint rule `react-hooks/immutability`). Clone first, as `Occupant.tsx` does with its texture.
 
-## Known gaps and open items
+## Not built yet
 
-- **Run list:** `getRuns` and `getRun` still read mock data. There is no backend endpoint for runs yet.
-- **Training metrics:** shaped like MLflow (`runs/search`, `metrics/get-history`) but served from a mock. Open questions for the training team: where MLflow is hosted, the real metric names (current names are guesses: `rollout/ep_rew_mean`, `train/value_loss`, `reward/comfort|light|cost|cycling`), and which tags carry policy version, scenario, run type and stop reason. The mapping from MLflow to our shapes belongs in the backend, not the browser.
-- **Away setpoint:** the policy asks for 16 °C and the validator minimum is 16 °C. The training team still has to confirm 15 vs 16.
-- **Command rules:** the proposal says active HVAC modes require a target, `off` omits it, and duplicate or conflicting commands are rejected as a whole. It is not agreed with Backend and Simulator yet. When it is, make `targetC` required for `heat`, `cool` and `auto` in `types/simulation.ts`.
-- **Not built:** Compare, Settings, search, and trend arrows on the stat cards. They need data we do not have.
+- **Trained model replay:** the player shows the rule-based demo policy, not a PPO checkpoint. The checkpoints are Stable-Baselines3 files and need the backend to run them.
+- **Evaluation trajectories:** the evaluation runner logs only the scorecard metrics, not per-step data, so an evaluation run cannot be replayed exactly.
+- **Command rules:** `targetC` is optional in `types/simulation.ts`. Make it required for `heat`, `cool` and `auto` once Backend and Simulator agree on the command rules.

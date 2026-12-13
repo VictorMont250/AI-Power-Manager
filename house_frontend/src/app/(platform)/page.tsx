@@ -1,24 +1,22 @@
 import Link from "next/link";
-import { mockRuns } from "@/lib/mock_data";
+import { Suspense } from "react";
+import { listRuns } from "@/lib/runs";
 import RunStats from "@/components/runs/run-stats";
 import RunList from "@/components/runs/run-list";
 import Panel from "@/components/ui/panel";
 import PageHeader from "@/components/ui/page-header";
 import { btnPrimary } from "@/components/ui/styles";
 
-export default function Home() {
-  const recent = [...mockRuns]
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 6);
+/**
+ * The part of the page that needs run data. It fetches at request time, so Next.js
+ * requires it to sit inside <Suspense>: the rest of the page is sent right away.
+ */
+async function Runs() {
+  const runs = await listRuns();
 
   return (
     <>
-      <PageHeader
-        title="Dashboard"
-        subtitle="Training and evaluation runs for the smart house policy."
-      />
-
-      <RunStats runs={mockRuns} />
+      <RunStats runs={runs} />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <Panel
@@ -30,7 +28,7 @@ export default function Home() {
             </Link>
           }
         >
-          <RunList runs={recent} />
+          <RunList runs={runs.slice(0, 6)} />
         </Panel>
 
         <Panel title="Live simulator">
@@ -42,6 +40,20 @@ export default function Home() {
           </Link>
         </Panel>
       </div>
+    </>
+  );
+}
+
+export default function Home() {
+  return (
+    <>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Training and evaluation runs for the smart house policy."
+      />
+      <Suspense fallback={<p className="text-sm text-muted">Loading runs...</p>}>
+        <Runs />
+      </Suspense>
     </>
   );
 }

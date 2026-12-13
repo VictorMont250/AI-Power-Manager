@@ -3,62 +3,73 @@
 import Model from "./Model";
 
 const DIR = "/models/building";
-const PLAIN = `${DIR}/wall.glb`;
-const WINDOW = `${DIR}/wall-window-wide-round-detailed.glb`;
-const DOOR_INSIDE = `${DIR}/wall-doorway-wide-round.glb`;
-const DOOR_OUTSIDE = `${DIR}/wall-doorway-square.glb`;
 
-export const WALL_HEIGHT = 2.5;
-export const WALL_THICKNESS = 0.15;
-const TILE_WIDTH = 1.25; // target width of one wall piece; each run is divided into whole pieces
+/*
+  The building kit's pieces, measured from the files:
+    - each is long along its own z axis, 0.1 m thick (x) and 2.4 m tall (y)
+    - wall and the square doorway are 2 m long; the wide window and wide doorway are 4 m
+  Because the house is 10 m x 6 m, whole pieces fit with no stretching.
+*/
+export const WALL_HEIGHT = 2.4;
+export const WALL_THICKNESS = 0.1;
+
+const PIECES = {
+  wall: { url: `${DIR}/wall.glb`, length: 2 },
+  door: { url: `${DIR}/wall-doorway-square.glb`, length: 2 },
+  doorWide: { url: `${DIR}/wall-doorway-wide-round.glb`, length: 4 },
+  window: { url: `${DIR}/wall-window-wide-round-detailed.glb`, length: 4 },
+} as const;
+type Piece = keyof typeof PIECES;
 
 type Run = {
   from: [number, number]; // x, z where the wall starts
   to: [number, number]; // x, z where it ends
-  height: number;
-  pieces: { at: number; url: string }[]; // at: 0 is the start of the wall, 1 the end
+  pieces: Piece[]; // laid end to end; their lengths must add up to the wall's length
+  height?: number; // shorter than WALL_HEIGHT for a low wall
 };
 
-// House outline: x from -4.5 to 5.5, z from -3 to 3. The wall between the rooms is at x = 1.
+// House outline: x from -5 to 5, z from -3 to 3 (the floors). The wall between the rooms is at x = 1.
 const RUNS: Run[] = [
-  // back wall: a window in each room
-  { from: [-4.5, -3], to: [5.5, -3], height: WALL_HEIGHT, pieces: [{ at: 0.27, url: WINDOW }, { at: 0.78, url: WINDOW }] },
+  // back wall: a wide window in the living room
+  { from: [-5, -3], to: [5, -3], pieces: ["wall", "window", "wall", "wall"] },
   // left wall: the front door
-  { from: [-4.5, 3], to: [-4.5, -3], height: WALL_HEIGHT, pieces: [{ at: 0.5, url: DOOR_OUTSIDE }] },
-  // right wall: one window
-  { from: [5.5, 3], to: [5.5, -3], height: WALL_HEIGHT, pieces: [{ at: 0.5, url: WINDOW }] },
-  // wall between the rooms: a doorway in the middle
-  { from: [1, 3], to: [1, -3], height: WALL_HEIGHT, pieces: [{ at: 0.5, url: DOOR_INSIDE }] },
-  // front wall: kept low so you can see into the house from the front, like a dollhouse
-  { from: [-4.5, 3], to: [5.5, 3], height: 0.5, pieces: [] },
+  { from: [-5, 3], to: [-5, -3], pieces: ["wall", "door", "wall"] },
+  // right wall: a wide window in the bedroom
+  { from: [5, 3], to: [5, -3], pieces: ["wall", "window"] },
+  // wall between the rooms: a doorway in the middle, centred on z = 0
+  { from: [1, 3], to: [1, -3], pieces: ["wall", "door", "wall"] },
+  // front wall: kept low so you can see into the house, like a dollhouse
+  { from: [-5, 3], to: [5, 3], pieces: ["wall", "wall", "wall", "wall", "wall"], height: 0.5 },
 ];
 
 function WallRun({ run }: { run: Run }) {
   const [x0, z0] = run.from;
   const [x1, z1] = run.to;
   const length = Math.hypot(x1 - x0, z1 - z0);
-  const count = Math.max(1, Math.round(length / TILE_WIDTH));
-  const slot = length / count;
   const ux = (x1 - x0) / length;
   const uz = (z1 - z0) / length;
-  const yaw = Math.atan2(-uz, ux); // turns a piece so its width runs along the wall
+  // A piece is long along its own z axis, so turn it until that axis points along the wall.
+  const yaw = Math.atan2(ux, uz);
+  const squash = (run.height ?? WALL_HEIGHT) / WALL_HEIGHT;
 
-  // Which piece in this run gets a special model (window, door)?
-  const special = new Map<number, string>();
-  for (const p of run.pieces) {
-    special.set(Math.min(count - 1, Math.max(0, Math.floor(p.at * count))), p.url);
+  const total = run.pieces.reduce((sum, p) => sum + PIECES[p].length, 0);
+  if (Math.abs(total - length) > 0.01) {
+    console.warn(`Wall pieces add up to ${total} m but the wall is ${length} m long`);
   }
 
+  let along = 0;
   return (
     <>
-      {Array.from({ length: count }, (_, i) => {
-        const along = (i + 0.5) * slot;
+      {run.pieces.map((name, i) => {
+        const piece = PIECES[name];
+        const middle = along + piece.length / 2;
+        along += piece.length;
         return (
           <Model
             key={i}
-            url={special.get(i) ?? PLAIN}
-            fit={{ box: [slot, run.height, WALL_THICKNESS] }}
-            position={[x0 + ux * along, 0, z0 + uz * along]}
+            url={piece.url}
+            fit={{ scale: [1, squash, 1] }}
+            position={[x0 + ux * middle, 0, z0 + uz * middle]}
             yaw={yaw}
           />
         );

@@ -3,11 +3,11 @@ import { z } from "zod";
 /**
  * Training metrics for one run, shaped like MLflow's metric history:
  * each point has a key, a step, a value and a timestamp.
- * PROPOSED until the training team confirms which keys they log.
+ * The keys below are the ones the training team logs in MLflow (checked Dec 13, 2026).
  */
 
 export const MetricPointSchema = z.object({
-  key: z.string(), // for example "rollout/ep_rew_mean"
+  key: z.string(), // for example "episode/reward"
   step: z.number().int().nonnegative(), // training step
   value: z.number(),
   timestamp: z.number(), // milliseconds since 1970, like MLflow
@@ -22,9 +22,9 @@ export const RunMetricsSchema = z.object({
 });
 export type RunMetrics = z.infer<typeof RunMetricsSchema>;
 
-// Metric keys the progress page draws. Stable-Baselines3 uses the first two names by default.
+// Metric keys the progress page draws, as the training team logs them.
 export const METRIC_KEYS = {
-  reward: "rollout/ep_rew_mean",
+  reward: "episode/reward",
   valueLoss: "train/value_loss",
   parts: {
     comfort: "reward/comfort",
