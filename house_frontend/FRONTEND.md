@@ -146,5 +146,3 @@ Colours are defined once in the `@theme` block in `globals.css` and used as Tail
 - **Trained model replay:** the player shows the rule-based demo policy, not a PPO checkpoint. The checkpoints are Stable-Baselines3 files and need the backend to run them.
 - **Evaluation trajectories:** the evaluation runner logs only the scorecard metrics, not per-step data, so an evaluation run cannot be replayed exactly.
 - **Command rules:** `targetC` is optional in `types/simulation.ts`. Make it required for `heat`, `cool` and `auto` once Backend and Simulator agree on the command rules.
-- **Away setpoint:** the policy asks for 16 °C and the validator minimum is 16 °C.
-- **Compare, Settings, search, trend arrows:** not built. They need data we do not have.
