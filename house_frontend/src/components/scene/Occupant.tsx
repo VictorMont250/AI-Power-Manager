@@ -17,6 +17,9 @@ import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js
 import { usePlayback } from "@/state/playback";
 import type { HouseState, RoomId } from "@/types/simulation";
 
+/** Where the person can be: in a room, or outside the house. */
+type Place = RoomId | "outside";
+
 const DIR = "/models/character";
 const MODEL = `${DIR}/character-medium.glb`;
 const SKIN = `${DIR}/cyborg-feminine.png`;
@@ -25,29 +28,48 @@ const WALK = `${DIR}/animations/walk.glb`;
 
 const HEIGHT = 1.7; // metres
 const WALK_SPEED = 1.6; // metres per second at normal playback speed
-const DOOR: [number, number] = [1, 0]; // the doorway between the rooms (world x, z)
 
-// Where the person stands in each room (world x, z).
-const SPOTS: Record<RoomId, [number, number]> = {
+// The doorways, from the outside in (world x, z): the main door, then the door between the rooms.
+const DOORS: [number, number][] = [
+  [-5, 0],
+  [1, 0],
+];
+
+// Where the person stands in each place (world x, z). "outside" is just past the main door.
+const SPOTS: Record<Place, [number, number]> = {
+  outside: [-6.6, 0],
   living: [-1.6, 0.9],
   bedroom: [3.2, 1.0],
 };
 
-/** Which room the person is in right now, or null when nobody is in either. */
-function whereIs(state: HouseState): RoomId | null {
-  if (state.rooms.living.occupied) return "living";
-  if (state.rooms.bedroom.occupied) return "bedroom";
-  return null;
+/** 0 = outside, 1 = living room, 2 = bedroom. Each doorway sits between two neighbouring zones. */
+function zoneOf(x: number): number {
+  if (x < DOORS[0][0]) return 0;
+  return x < DOORS[1][0] ? 1 : 2;
 }
 
-function named(clip: AnimationClip | undefined, name: string): AnimationClip[] {
+/** Where the person is right now. Nobody home means they are outside. */
+function whereIs(state: HouseState): Place {
+  if (!state.household.anyoneHome) return "outside";
+  if (state.rooms.bedroom.occupied) return "bedroom";
+  return "living";
+}
+
+/**
+ * Each animation file holds two clips: "0.Targeting Pose" (a T-pose, always first) and the real
+ * motion ("Idle", "Walk", "Death"). Pick the real one by name, and call it `name` for useAnimations.
+ */
+function named(clips: AnimationClip[], motion: string, name: string): AnimationClip[] {
+  const clip =
+    clips.find((c) => c.name.toLowerCase() === motion) ??
+    clips.find((c) => !c.name.toLowerCase().includes("pose"));
   if (!clip) return [];
   const copy = clip.clone();
   copy.name = name;
   return [copy];
 }
 
-function Character({ room }: { room: RoomId | null }) {
+function Character({ room }: { room: Place }) {
   const model = useGLTF(MODEL);
   const idle = useGLTF(IDLE);
   const walk = useGLTF(WALK);
@@ -55,15 +77,18 @@ function Character({ room }: { room: RoomId | null }) {
 
   const body = useMemo(() => {
     const root = cloneSkinned(model.scene);
-    skin.flipY = false; // glTF textures are not flipped
-    skin.colorSpace = SRGBColorSpace;
+    // Work on a copy: the texture from useTexture is shared, and must not be changed.
+    const map = skin.clone();
+    map.flipY = false; // glTF textures are not flipped
+    map.colorSpace = SRGBColorSpace;
+    map.needsUpdate = true;
     root.traverse((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
       mesh.castShadow = true;
       const swap = (m: Material) => {
         const copy = m.clone();
-        if (copy instanceof MeshStandardMaterial) copy.map = skin;
+        if (copy instanceof MeshStandardMaterial) copy.map = map;
         return copy;
       };
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
@@ -73,14 +98,15 @@ function Character({ room }: { room: RoomId | null }) {
   }, [model.scene, skin]);
 
   const clips = useMemo(
-    () => [...named(idle.animations[0], "idle"), ...named(walk.animations[0], "walk")],
+    () => [...named(idle.animations, "idle", "idle"), ...named(walk.animations, "walk", "walk")],
     [idle.animations, walk.animations],
   );
 
   const holder = useRef<Group>(null);
   const { actions } = useAnimations(clips, holder);
   const position = useRef(new Vector3());
-  const placed = useRef(false); // false until the person has appeared once
+  const placed = useRef(false); // false while the person is out of sight
+  const wasOutside = useRef(false); // true once they have left, so they come back in through the main door
   const current = useRef<"idle" | "walk">("idle");
 
   useEffect(() => {
@@ -90,27 +116,37 @@ function Character({ room }: { room: RoomId | null }) {
   useFrame((_, delta) => {
     const group = holder.current;
     if (!group) return;
-    if (room === null) {
-      group.visible = false;
-      placed.current = false; // reappearing later means appearing in place, not walking from the old spot
-      return;
+    const [tx, tz] = SPOTS[room];
+    const p = position.current;
+
+    if (!placed.current) {
+      if (room === "outside") {
+        group.visible = false; // not home, and not in sight
+        return;
+      }
+      // First appearance: stand in place. After having left: come in through the main door.
+      const [sx, sz] = wasOutside.current ? SPOTS.outside : [tx, tz];
+      p.set(sx, 0, sz);
+      placed.current = true;
+      wasOutside.current = false;
     }
     group.visible = true;
-    const [tx, tz] = SPOTS[room];
-    if (!placed.current) {
-      position.current.set(tx, 0, tz);
-      placed.current = true;
-    }
 
-    // Going to the other room means going through the doorway first.
-    const p = position.current;
-    const crossing = p.x < DOOR[0] !== tx < DOOR[0]; // the person and the goal are on opposite sides of the wall
-    if (crossing && Math.hypot(DOOR[0] - p.x, DOOR[1] - p.z) < 0.08) {
-      // Standing in the doorway: step across, so the next leg heads for the goal.
-      p.x = DOOR[0] + (tx > DOOR[0] ? 0.1 : -0.1);
-      p.z = DOOR[1];
+    // Going to another zone means going through the doorway between them first.
+    const here = zoneOf(p.x);
+    const there = zoneOf(tx);
+    let gx = tx;
+    let gz = tz;
+    if (here !== there) {
+      const door = there > here ? DOORS[here] : DOORS[here - 1]; // the next doorway on the way
+      if (Math.hypot(door[0] - p.x, door[1] - p.z) < 0.08) {
+        // Standing in the doorway: step across, so the next leg heads for the goal.
+        p.x = door[0] + (there > here ? 0.1 : -0.1);
+        p.z = door[1];
+      } else {
+        [gx, gz] = door;
+      }
     }
-    const [gx, gz] = crossing ? DOOR : [tx, tz];
     const dx = gx - p.x;
     const dz = gz - p.z;
     const distance = Math.hypot(dx, dz);
@@ -122,6 +158,12 @@ function Character({ room }: { room: RoomId | null }) {
       p.x += (dx / distance) * step;
       p.z += (dz / distance) * step;
       group.rotation.y = Math.atan2(dx, dz); // face the way we are walking
+    } else if (room === "outside") {
+      // Reached the spot outside: out of sight until they come home.
+      group.visible = false;
+      placed.current = false;
+      wasOutside.current = true;
+      return;
     }
     group.position.copy(p);
 
@@ -146,7 +188,7 @@ function Character({ room }: { room: RoomId | null }) {
 export function CapsuleOccupants({ state }: { state: HouseState }) {
   return (
     <>
-      {(Object.keys(SPOTS) as RoomId[]).map((id) =>
+      {(["living", "bedroom"] as RoomId[]).map((id) =>
         state.rooms[id].occupied ? (
           <mesh key={id} position={[SPOTS[id][0], 0.5, SPOTS[id][1]]} castShadow>
             <capsuleGeometry args={[0.25, 0.6, 6, 12]} />

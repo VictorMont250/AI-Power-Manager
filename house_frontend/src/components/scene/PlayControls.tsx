@@ -62,7 +62,7 @@ export default function PlayControls() {
         onChange={(e) => setSpeed(Number(e.target.value))}
         className={field}
       >
-        {[1, 2, 4, 8].map((s) => (
+        {[0.5, 1, 2, 4].map((s) => (
           <option key={s} value={s}>
             {s} h/s
           </option>
