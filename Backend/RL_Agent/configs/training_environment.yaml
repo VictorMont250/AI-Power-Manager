@@ -1,0 +1,17 @@
+environment:
+  name: "SmartHomeEnv"
+  version: "offline-authoritative-v1"
+  observation_schema_version: "observation-v1"
+  action_schema_version: "action-space-v1"
+  reward_schema_version: "reward-v1"
+  step_duration_minutes: 60
+  max_episode_steps: 168
+
+observation:
+  size: 23
+  low: -1000000.0
+  high: 1000000.0
+
+action:
+  type: "MultiDiscrete"
+  nvec: [2, 4, 25, 2, 4, 25]

@@ -37,9 +37,10 @@ reimplement its physical transitions.
   step_info)`. Simulator/environment and Backend must confirm the maintained
   implementation, concrete command/info types, scenario options, cadence,
   terminal conditions, horizon ownership, and failure/rollback semantics.
-- [ ] **Approve simulation cadence.** Simulator/environment and Backend:
-  confirm the discrete time step and whether each environment step advances
-  exactly one interval.
+- [x] **Set Simulator and RL training cadence.** One environment step advances
+  60 minutes and the RL training episode horizon is 168 steps. The Simulator
+  remains configurable for other callers; Backend demo/evaluation cadence is
+  still an external integration decision.
 - [x] **Approve internal policy action encoding.** MVP §4 approves
   `action-space-v1`: `MultiDiscrete([2, 4, 25, 2, 4, 25])`, explicit light/HVAC
   mappings, and 16–28 °C setpoints in 0.5 °C increments.

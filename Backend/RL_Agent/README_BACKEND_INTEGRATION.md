@@ -332,6 +332,18 @@ This test validates the simulator's HVAC command handling and temperature-target
 
 ## 7. Training commands
 
+The offline simulator cadence and episode horizon are configured in
+`configs/training_environment.yaml`: one step is 60 minutes and each episode
+is 168 steps (one simulated week). The PPO budget remains `total_timesteps`
+in the selected PPO YAML; it is independent of episode length. Training and
+smoke training use the same environment configuration. Demo/evaluation
+callers retain their own simulator cadence and episode settings.
+
+The PPO `gamma` values remain `0.99`. Because gamma is applied once per
+decision, preserving the prior 15-minute discount rate under hourly decisions
+would suggest approximately `0.9606` (`0.99 ** 4`). Reassess this choice when
+validating hourly training; it was not changed as part of this implementation.
+
 All commands below use the repository-level virtual environment:
 
 `Backend/.venv` (repository-relative path: `.venv`).

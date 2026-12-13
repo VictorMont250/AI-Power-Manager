@@ -1,6 +1,7 @@
 """Approved offline environment factory for direct simulator PPO training."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 from gymnasium import spaces
 
@@ -16,6 +17,7 @@ from src.env.observation_mapper import (
     CONTINUOUS_FEATURES,
     ObservationMapper,
 )
+from src.env.config import load_environment_config
 from src.env.smart_home_env import SmartHomeEnv
 
 
@@ -26,13 +28,14 @@ COOLING_POWER_WATTS = 2000.0
 HVAC_ELECTRICAL_POWER_WATTS = 2000.0
 LIGHTING_POWER_WATTS = 10.0
 ELECTRICITY_PRICE_CAD_PER_KWH = 0.2
-STEP_DURATION_MINUTES = 15
-MAX_EPISODE_STEPS = 100
-
-
 def create_environment() -> SmartHomeEnv:
     """Create the authoritative two-room offline training environment."""
 
+    environment_config = load_environment_config(
+        Path(__file__).resolve().parents[2]
+        / "configs"
+        / "training_environment.yaml"
+    )
     room_dynamics = RoomDynamicsConfig(
         thermal_resistance=THERMAL_RESISTANCE,
         thermal_capacitance=THERMAL_CAPACITANCE,
@@ -58,12 +61,12 @@ def create_environment() -> SmartHomeEnv:
             tzinfo=timezone.utc,
         ),
         initial_outdoor_temperature_c=5.0,
-        step_duration_minutes=STEP_DURATION_MINUTES,
+        step_duration_minutes=environment_config.step_duration_minutes,
         hvac_power_watts=HVAC_ELECTRICAL_POWER_WATTS,
         lighting_power_watts=LIGHTING_POWER_WATTS,
         initial_room_temperature_c=20.0,
         initial_hvac_target_temperature_c=20.0,
-        max_episode_steps=MAX_EPISODE_STEPS,
+        max_episode_steps=environment_config.max_episode_steps,
     )
     observation_mapper = ObservationMapper(
         normalization_means={
@@ -73,27 +76,8 @@ def create_environment() -> SmartHomeEnv:
             name: 1.0 for name in CONTINUOUS_FEATURES
         },
     )
-    config = {
-        "environment": {
-            "name": "SmartHomeEnv",
-            "version": "offline-authoritative-v1",
-            "observation_schema_version": "observation-v1",
-            "action_schema_version": "action-space-v1",
-            "reward_schema_version": "reward-v1",
-            "max_episode_steps": MAX_EPISODE_STEPS,
-        },
-        "observation": {
-            "size": 23,
-            "low": -1_000_000.0,
-            "high": 1_000_000.0,
-        },
-        "action": {
-            "type": "MultiDiscrete",
-            "nvec": list(ACTION_NVECS),
-        },
-    }
     return SmartHomeEnv(
-        config=config,
+        config=environment_config,
         simulator=simulator,
         observation_builder=observation_mapper,
         action_translator=decode_action,

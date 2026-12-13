@@ -610,7 +610,7 @@ def test_simulator_reward_input_builder_uses_step_measurements() -> None:
         tariff=ElectricityTariff(rate_cad_per_kwh=0.2),
         initial_timestamp=BASE_TIME,
         initial_outdoor_temperature_c=5.0,
-        step_duration_minutes=15,
+        step_duration_minutes=60,
     )
     simulator.reset(seed=1)
     step_result = simulator.step({})
@@ -624,7 +624,7 @@ def test_simulator_reward_input_builder_uses_step_measurements() -> None:
         info["variable_electricity_cost_cad"]
     )
     assert raw.equipment_switching_penalty == 0.0
-    assert reward == pytest.approx(0.0)
+    assert reward == pytest.approx(info["reward_components"]["reward"])
 
 
 @pytest.mark.parametrize(

@@ -172,9 +172,12 @@ The required simulator boundary is documented in
 seeded `reset` returns the initial `house-state-v1` state and info; `step`
 accepts validated commands and returns the next state, scalar reward,
 `terminated`, `truncated`, and info. The interface shape is set, but the
-maintained simulator, concrete command/info types, scenario options, cadence,
-and explicitly defined terminal conditions still require Simulator/environment
-and Backend confirmation. Invalid commands and failed transitions must not
+maintained simulator, concrete command/info types, scenario options, and
+explicitly defined terminal conditions still require Simulator/environment
+and Backend confirmation. This implementation configures the simulator and
+offline RL training for 60-minute intervals; other evaluation/demo callers can
+set their own `step_duration_minutes` when constructing the simulator.
+Invalid commands and failed transitions must not
 partially modify state or advance time. The `info` mapping includes reward
 measurements, `reward-v1`, and relevant diagnostics.
 
@@ -182,6 +185,24 @@ measurements, `reward-v1`, and relevant diagnostics.
 a configured default horizon and accepts `reset(options={"max_episode_steps":
 N})` to override it. The value must be a positive integer and reaching the
 configured horizon returns `truncated=True`.
+
+The RL Agent's [`configs/training_environment.yaml`](configs/training_environment.yaml)
+sets 60-minute steps and a 168-step episode (one simulated week). The offline
+training factory uses both values when constructing the simulator and passes
+the episode horizon through `SmartHomeEnv.reset(options={"max_episode_steps":
+168})`. `ppo.total_timesteps` remains the overall training budget and is not
+the episode horizon. PPO `gamma` remains configured at `0.99`; because gamma
+applies per decision, the prior 15-minute discount rate would correspond to
+approximately `0.99 ** 4 = 0.9606` per hourly decision. Re-evaluate that choice
+for hourly training rather than changing it automatically.
+
+Within an hourly action interval, HVAC runtime follows thermostat crossings:
+heating/cooling starts beyond the existing 0.5 °C deadband and continues until
+the requested target is reached. The simulator integrates the first-order RC
+model analytically between schedule or thermostat boundaries, measures actual
+HVAC on-time for energy/cost, and aggregates room measurements over those
+subintervals. The reward formula and simulator ownership of scalar reward are
+unchanged.
 
 The policy observation contains only the agreed state features. Do not include
 evaluation-only comfort scores, bills, cumulative rewards, or future occupancy

@@ -8,11 +8,13 @@ from numbers import Real
 from typing import Any
 
 from .dynamics import (
+    HVAC_DEADBAND_C,
     RoomDynamicsConfig,
     RoomThermalState,
-    advance_room_temperature,
+    calculate_temperature_change,
+    calculate_time_to_temperature,
     calculate_emergency_heating,
-    calculate_hvac_running,
+    calculate_hvac_running_with_hysteresis,
 )
 from .energy import (
     ElectricityTariff,
@@ -26,7 +28,7 @@ from .measurements import (
     RoomIntervalMeasurements,
     RoomMeasurement,
 )
-from .schedules import HouseholdSchedule
+from .schedules import HouseholdSchedule, RoomActivity
 from .state import HVACMode, HVACState, HouseState, RoomState
 from .reward import REWARD_VERSION, calculate_reward_v1
 
@@ -49,12 +51,12 @@ class SmartHomeSimulator:
         tariff: ElectricityTariff,
         initial_timestamp: datetime,
         initial_outdoor_temperature_c: float = 5.0,
-        step_duration_minutes: int = 15,
+        step_duration_minutes: int = 60,
         hvac_power_watts: float = 2000.0,
         lighting_power_watts: float = 10.0,
         initial_room_temperature_c: float = 20.0,
         initial_hvac_target_temperature_c: float = 20.0,
-        max_episode_steps: int = 100,
+        max_episode_steps: int = 168,
     ) -> None:
         if not isinstance(room_configs, dict) or not room_configs:
             raise ValueError("At least one room configuration is required")
@@ -251,47 +253,67 @@ class SmartHomeSimulator:
                             f"{room_id}: active HVAC mode requires a target"
                         )
 
-            hvac_running = calculate_hvac_running(
+            previous_hvac_running = current_room.hvac.is_running
+            prior_mode_matches = hvac_mode == current_room.hvac.mode
+            hvac_running = calculate_hvac_running_with_hysteresis(
                 mode=hvac_mode,
                 indoor_temperature_c=(
                     current_room.indoor_temperature_c
                 ),
                 target_temperature_c=target,
+                was_running=(
+                    previous_hvac_running if prior_mode_matches else False
+                ),
             )
 
             thermal_state = self.thermal_states[room_id]
             measurements: list[RoomMeasurement] = []
+            hvac_transitions: list[HVACTransition] = []
+            if previous_hvac_running != hvac_running:
+                _append_hvac_transition(
+                    hvac_transitions,
+                    current_state.timestamp,
+                    previous_hvac_running,
+                    hvac_running,
+                )
+            hvac_runtime_hours = 0.0
             for segment in self.schedule.get_room_activity_segments(
                 room_id,
                 current_state.timestamp,
                 next_timestamp,
             ):
-                thermal_state = advance_room_temperature(
-                    state=thermal_state,
-                    outdoor_temperature_c=(
-                        current_state.outdoor_temperature_c
-                    ),
-                    config=self.room_configs[room_id],
+                (
+                    thermal_state,
+                    hvac_running,
+                    segment_measurements,
+                    segment_transitions,
+                    segment_runtime_hours,
+                ) = _advance_controlled_segment(
+                    thermal_state=thermal_state,
+                    outdoor_temperature_c=current_state.outdoor_temperature_c,
+                    room_config=self.room_configs[room_id],
                     hvac_mode=hvac_mode,
-                    hvac_running=hvac_running,
-                    duration_hours=segment.duration_hours,
                     target_temperature_c=target,
+                    initially_running=hvac_running,
+                    segment_start=segment.start,
+                    duration_hours=segment.duration_hours,
+                    activity=segment.activity,
+                    light_on=light_on,
                 )
-                measurements.append(
-                    RoomMeasurement(
-                        duration_hours=segment.duration_hours,
-                        occupied=segment.activity.occupied,
-                        asleep=segment.activity.asleep,
-                        indoor_temperature_c=(
-                            thermal_state.indoor_temperature_c
-                        ),
-                        light_on=light_on,
+                measurements.extend(segment_measurements)
+                for transition in segment_transitions:
+                    _append_hvac_transition(
+                        hvac_transitions,
+                        transition.timestamp,
+                        transition.was_running,
+                        transition.is_running,
                     )
-                )
+                hvac_runtime_hours += segment_runtime_hours
 
             normal_temperature = thermal_state.indoor_temperature_c
             room_emergency_kwh = 0.0
             if normal_temperature < 15.0:
+                prior_running = hvac_running
                 safe_temperature, room_emergency_kwh = (
                     calculate_emergency_heating(
                         indoor_temperature_c=normal_temperature,
@@ -319,6 +341,19 @@ class SmartHomeSimulator:
                         asleep=last_measurement.asleep,
                         indoor_temperature_c=safe_temperature,
                         light_on=last_measurement.light_on,
+                    )
+                hvac_running = calculate_hvac_running_with_hysteresis(
+                    mode=hvac_mode,
+                    indoor_temperature_c=safe_temperature,
+                    target_temperature_c=target,
+                    was_running=prior_running,
+                )
+                if prior_running != hvac_running:
+                    _append_hvac_transition(
+                        hvac_transitions,
+                        next_timestamp,
+                        prior_running,
+                        hvac_running,
                     )
 
             activity = self.schedule.get_room_activity(
@@ -355,29 +390,16 @@ class SmartHomeSimulator:
                 )
             )
 
-            transitions: list[HVACTransition] = []
-            if current_room.hvac.is_running != hvac_running:
-                transitions.append(
-                    HVACTransition(
-                        timestamp=current_state.timestamp,
-                        was_running=current_room.hvac.is_running,
-                        is_running=hvac_running,
-                    )
-                )
             hvac_measurements.append(
                 HVACUnitMeasurements(
                     unit_id=current_room.hvac.unit_id,
-                    transitions=tuple(transitions),
+                    transitions=tuple(hvac_transitions),
                 )
             )
 
-            hvac_energy = (
-                calculate_equipment_consumption(
-                    self.hvac_power_watts,
-                    duration_hours,
-                )
-                if hvac_running
-                else 0.0
+            hvac_energy = calculate_equipment_consumption(
+                self.hvac_power_watts,
+                hvac_runtime_hours,
             )
             lighting_energy = (
                 calculate_equipment_consumption(
@@ -615,3 +637,193 @@ def _validate_finite_number(value: object, name: str) -> float:
     if not isfinite(result):
         raise ValueError(f"{name} must be finite")
     return result
+
+
+def _advance_controlled_segment(
+    *,
+    thermal_state: RoomThermalState,
+    outdoor_temperature_c: float,
+    room_config: RoomDynamicsConfig,
+    hvac_mode: HVACMode,
+    target_temperature_c: float | None,
+    initially_running: bool,
+    segment_start: datetime,
+    duration_hours: float,
+    activity: RoomActivity,
+    light_on: bool,
+) -> tuple[
+    RoomThermalState,
+    bool,
+    list[RoomMeasurement],
+    list[HVACTransition],
+    float,
+]:
+    """Integrate one schedule-constant interval and its thermostat cycles."""
+
+    current_temperature = thermal_state.indoor_temperature_c
+    hvac_running = initially_running
+    elapsed_hours = 0.0
+    remaining_hours = duration_hours
+    runtime_hours = 0.0
+    measurements: list[RoomMeasurement] = []
+    transitions: list[HVACTransition] = []
+
+    while remaining_hours > 1e-12:
+        end_temperature = calculate_temperature_change(
+            indoor_temperature_c=current_temperature,
+            outdoor_temperature_c=outdoor_temperature_c,
+            config=room_config,
+            hvac_mode=hvac_mode,
+            hvac_running=hvac_running,
+            duration_hours=remaining_hours,
+            target_temperature_c=target_temperature_c,
+        )
+        threshold = _hvac_switch_threshold(
+            hvac_mode=hvac_mode,
+            target_temperature_c=target_temperature_c,
+            hvac_running=hvac_running,
+            start_temperature_c=current_temperature,
+            end_temperature_c=end_temperature,
+        )
+        crossing_hours = None
+        if threshold is not None:
+            crossing_hours = calculate_time_to_temperature(
+                indoor_temperature_c=current_temperature,
+                outdoor_temperature_c=outdoor_temperature_c,
+                config=room_config,
+                hvac_mode=hvac_mode,
+                hvac_running=hvac_running,
+                target_temperature_c=target_temperature_c,
+                threshold_temperature_c=threshold,
+                max_duration_hours=remaining_hours,
+            )
+
+        if crossing_hours is not None:
+            if crossing_hours > 1e-12:
+                threshold_temperature = calculate_temperature_change(
+                    indoor_temperature_c=current_temperature,
+                    outdoor_temperature_c=outdoor_temperature_c,
+                    config=room_config,
+                    hvac_mode=hvac_mode,
+                    hvac_running=hvac_running,
+                    duration_hours=crossing_hours,
+                    target_temperature_c=target_temperature_c,
+                )
+                measurements.append(
+                    RoomMeasurement(
+                        duration_hours=crossing_hours,
+                        occupied=activity.occupied,
+                        asleep=activity.asleep,
+                        indoor_temperature_c=(
+                            current_temperature + threshold_temperature
+                        )
+                        / 2.0,
+                        light_on=light_on,
+                    )
+                )
+                if hvac_running:
+                    runtime_hours += crossing_hours
+                current_temperature = threshold_temperature
+                elapsed_hours += crossing_hours
+                remaining_hours -= crossing_hours
+
+            _append_hvac_transition(
+                transitions,
+                segment_start + timedelta(hours=elapsed_hours),
+                hvac_running,
+                not hvac_running,
+            )
+            hvac_running = not hvac_running
+            continue
+
+        measurements.append(
+            RoomMeasurement(
+                duration_hours=remaining_hours,
+                occupied=activity.occupied,
+                asleep=activity.asleep,
+                indoor_temperature_c=(current_temperature + end_temperature)
+                / 2.0,
+                light_on=light_on,
+            )
+        )
+        if hvac_running:
+            runtime_hours += remaining_hours
+        current_temperature = end_temperature
+        elapsed_hours += remaining_hours
+        remaining_hours = 0.0
+
+    return (
+        RoomThermalState(indoor_temperature_c=current_temperature),
+        hvac_running,
+        measurements,
+        transitions,
+        runtime_hours,
+    )
+
+
+def _hvac_switch_threshold(
+    *,
+    hvac_mode: HVACMode,
+    target_temperature_c: float | None,
+    hvac_running: bool,
+    start_temperature_c: float,
+    end_temperature_c: float,
+) -> float | None:
+    if hvac_mode == "off" or target_temperature_c is None:
+        return None
+    target = target_temperature_c
+    lower = target - HVAC_DEADBAND_C
+    upper = target + HVAC_DEADBAND_C
+
+    if hvac_mode == "heat":
+        switch_temperature = target if hvac_running else lower
+        if hvac_running and start_temperature_c < switch_temperature <= end_temperature_c:
+            return switch_temperature
+        if not hvac_running and start_temperature_c >= lower > end_temperature_c:
+            return lower
+    elif hvac_mode == "cool":
+        switch_temperature = target if hvac_running else upper
+        if hvac_running and start_temperature_c > switch_temperature >= end_temperature_c:
+            return switch_temperature
+        if not hvac_running and start_temperature_c <= upper < end_temperature_c:
+            return upper
+    elif hvac_mode == "auto":
+        if hvac_running:
+            if start_temperature_c < target and start_temperature_c < target <= end_temperature_c:
+                return target
+            if start_temperature_c > target and start_temperature_c > target >= end_temperature_c:
+                return target
+        else:
+            if start_temperature_c >= lower > end_temperature_c:
+                return lower
+            if start_temperature_c <= upper < end_temperature_c:
+                return upper
+    return None
+
+
+def _append_hvac_transition(
+    transitions: list[HVACTransition],
+    timestamp: datetime,
+    was_running: bool,
+    is_running: bool,
+) -> None:
+    if was_running == is_running:
+        return
+    if transitions and transitions[-1].timestamp == timestamp:
+        first_state = transitions.pop().was_running
+        if first_state != is_running:
+            transitions.append(
+                HVACTransition(
+                    timestamp=timestamp,
+                    was_running=first_state,
+                    is_running=is_running,
+                )
+            )
+        return
+    transitions.append(
+        HVACTransition(
+            timestamp=timestamp,
+            was_running=was_running,
+            is_running=is_running,
+        )
+    )

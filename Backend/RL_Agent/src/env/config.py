@@ -22,6 +22,7 @@ class EnvironmentConfig:
     action_nvec: tuple[int, ...] | None
     observation_low: float
     observation_high: float
+    step_duration_minutes: int = 60
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "EnvironmentConfig":
@@ -33,6 +34,15 @@ class EnvironmentConfig:
             raise ValueError(f"Missing environment config section: {exc.args[0]}") from exc
 
         max_episode_steps = int(environment["max_episode_steps"])
+        raw_step_duration = environment.get("step_duration_minutes", 60)
+        if (
+            isinstance(raw_step_duration, bool)
+            or not isinstance(raw_step_duration, Integral)
+        ):
+            raise ValueError(
+                "environment.step_duration_minutes must be a positive integer"
+            )
+        step_duration_minutes = int(raw_step_duration)
         observation_size = int(observation["size"])
         action_space_type = str(action.get("type", "Discrete"))
         action_size: int | None = None
@@ -64,6 +74,10 @@ class EnvironmentConfig:
         observation_high = float(observation.get("high", 1_000_000.0))
         if max_episode_steps < 1:
             raise ValueError("environment.max_episode_steps must be at least 1")
+        if step_duration_minutes < 1:
+            raise ValueError(
+                "environment.step_duration_minutes must be at least 1"
+            )
         if observation_size < 1:
             raise ValueError("observation.size must be at least 1")
         if action_size is not None and action_size < 1:
@@ -84,6 +98,7 @@ class EnvironmentConfig:
             action_nvec=action_nvec,
             observation_low=observation_low,
             observation_high=observation_high,
+            step_duration_minutes=step_duration_minutes,
         )
 
 

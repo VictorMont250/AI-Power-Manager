@@ -11,12 +11,13 @@ electricity costs, or RL rewards.
 """
 
 from dataclasses import dataclass
-from math import isfinite
+from math import exp, isfinite, log
 from numbers import Real
 from typing import Literal
 
 
 HVACMode = Literal["off", "heat", "cool", "auto"]
+HVAC_DEADBAND_C = 0.5
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ def calculate_hvac_running(
     mode: HVACMode,
     indoor_temperature_c: float,
     target_temperature_c: float | None,
-    deadband_c: float = 0.5,
+    deadband_c: float = HVAC_DEADBAND_C,
 ) -> bool:
     """Determine whether HVAC should operate."""
 
@@ -107,6 +108,53 @@ def calculate_hvac_running(
     raise RuntimeError("Unreachable HVAC mode")
 
 
+def calculate_hvac_running_with_hysteresis(
+    mode: HVACMode,
+    indoor_temperature_c: float,
+    target_temperature_c: float | None,
+    was_running: bool,
+    deadband_c: float = HVAC_DEADBAND_C,
+) -> bool:
+    """Apply thermostat hysteresis for an interval-spanning HVAC command."""
+
+    if not isinstance(was_running, bool):
+        raise TypeError("was_running must be a boolean")
+    if mode not in ("off", "heat", "cool", "auto"):
+        raise ValueError(f"Unsupported HVAC mode: {mode}")
+    if mode == "off":
+        return False
+    if target_temperature_c is None:
+        raise ValueError("An active HVAC mode requires a target temperature")
+
+    indoor_temperature = _finite_number(
+        indoor_temperature_c, "indoor_temperature_c"
+    )
+    target_temperature = _finite_number(
+        target_temperature_c, "target_temperature_c"
+    )
+    deadband = _finite_number(deadband_c, "deadband_c")
+    if deadband < 0:
+        raise ValueError("deadband_c cannot be negative")
+
+    if mode == "heat":
+        return (
+            indoor_temperature < target_temperature
+            if was_running
+            else indoor_temperature < target_temperature - deadband
+        )
+    if mode == "cool":
+        return (
+            indoor_temperature > target_temperature
+            if was_running
+            else indoor_temperature > target_temperature + deadband
+        )
+    return (
+        indoor_temperature != target_temperature
+        if was_running
+        else abs(indoor_temperature - target_temperature) > deadband
+    )
+
+
 def calculate_temperature_change(
     indoor_temperature_c: float,
     outdoor_temperature_c: float,
@@ -118,7 +166,7 @@ def calculate_temperature_change(
 ) -> float:
     """Calculate the next indoor temperature.
 
-    Uses a first-order RC thermal model:
+    Uses the analytical solution of a first-order RC thermal model:
 
         dT/dt = (Tout - Tin) / (R * C) + Q / C
 
@@ -128,7 +176,7 @@ def calculate_temperature_change(
         C    = thermal capacitance
         Q    = HVAC thermal power in watts
 
-    The calculation uses an explicit Euler integration step.
+    The closed-form update is stable for long simulation intervals.
     """
 
     if hvac_mode not in ("off", "heat", "cool", "auto"):
@@ -161,41 +209,79 @@ def calculate_temperature_change(
     elif hvac_running and hvac_mode not in ("heat", "cool"):
         raise ValueError("HVAC running requires heat, cool, or auto mode")
 
-    thermal_loss = (
-        (outdoor_temperature - indoor_temperature)
-        / (config.thermal_resistance * config.thermal_capacitance)
+    equilibrium_temperature = _equilibrium_temperature(
+        indoor_temperature,
+        outdoor_temperature,
+        config,
+        hvac_mode,
+        hvac_running,
+        target_temperature_c,
     )
-
-    hvac_effect = 0.0
-
-    if hvac_running:
-        if hvac_mode == "heat":
-            hvac_effect = config.heating_power / config.thermal_capacitance
-
-        elif hvac_mode == "cool":
-            hvac_effect = -config.cooling_power / config.thermal_capacitance
-
-        elif hvac_mode == "auto":
-            if target_temperature_c is None:
-                raise ValueError(
-                    "Running auto HVAC requires a target_temperature_c"
-                )
-            if indoor_temperature < target_temperature_c:
-                hvac_effect = (
-                    config.heating_power / config.thermal_capacitance
-                )
-            elif indoor_temperature > target_temperature_c:
-                hvac_effect = (
-                    -config.cooling_power / config.thermal_capacitance
-                )
-
-    temperature_rate = thermal_loss + hvac_effect
-
-    next_temperature = (
-        indoor_temperature + temperature_rate * duration * 3600
+    time_constant_hours = (
+        config.thermal_resistance
+        * config.thermal_capacitance
+        / 3600.0
     )
+    decay = exp(-duration / time_constant_hours)
+    return equilibrium_temperature + (
+        indoor_temperature - equilibrium_temperature
+    ) * decay
 
-    return next_temperature
+
+def calculate_time_to_temperature(
+    indoor_temperature_c: float,
+    outdoor_temperature_c: float,
+    config: RoomDynamicsConfig,
+    hvac_mode: HVACMode,
+    hvac_running: bool,
+    target_temperature_c: float | None,
+    threshold_temperature_c: float,
+    max_duration_hours: float,
+) -> float | None:
+    """Return the time to cross a temperature threshold, if it occurs."""
+
+    indoor_temperature = _finite_number(
+        indoor_temperature_c, "indoor_temperature_c"
+    )
+    outdoor_temperature = _finite_number(
+        outdoor_temperature_c, "outdoor_temperature_c"
+    )
+    threshold = _finite_number(
+        threshold_temperature_c, "threshold_temperature_c"
+    )
+    max_duration = _finite_number(max_duration_hours, "max_duration_hours")
+    if max_duration <= 0:
+        raise ValueError("max_duration_hours must be positive")
+    if hvac_mode not in ("off", "heat", "cool", "auto"):
+        raise ValueError(f"Unsupported HVAC mode: {hvac_mode}")
+    if not isinstance(hvac_running, bool):
+        raise TypeError("hvac_running must be a boolean")
+
+    equilibrium_temperature = _equilibrium_temperature(
+        indoor_temperature,
+        outdoor_temperature,
+        config,
+        hvac_mode,
+        hvac_running,
+        target_temperature_c,
+    )
+    if indoor_temperature == threshold:
+        return 0.0
+    denominator = indoor_temperature - equilibrium_temperature
+    if denominator == 0:
+        return None
+    ratio = (threshold - equilibrium_temperature) / denominator
+    if not 0 < ratio < 1:
+        return None
+    time_constant_hours = (
+        config.thermal_resistance
+        * config.thermal_capacitance
+        / 3600.0
+    )
+    crossing_hours = -time_constant_hours * log(ratio)
+    if crossing_hours <= max_duration:
+        return crossing_hours
+    return None
 
 
 def advance_room_temperature(
@@ -275,3 +361,38 @@ def _finite_number(value: object, name: str) -> float:
     if not isfinite(result):
         raise ValueError(f"{name} must be finite")
     return result
+
+
+def _equilibrium_temperature(
+    indoor_temperature_c: float,
+    outdoor_temperature_c: float,
+    config: RoomDynamicsConfig,
+    hvac_mode: HVACMode,
+    hvac_running: bool,
+    target_temperature_c: float | None,
+) -> float:
+    """Return the steady-state temperature for one fixed HVAC mode."""
+
+    hvac_thermal_power = 0.0
+    if hvac_running:
+        if hvac_mode == "heat":
+            hvac_thermal_power = config.heating_power
+        elif hvac_mode == "cool":
+            hvac_thermal_power = -config.cooling_power
+        elif hvac_mode == "auto":
+            if target_temperature_c is None:
+                raise ValueError(
+                    "Running auto HVAC requires a target_temperature_c"
+                )
+            target_temperature = _finite_number(
+                target_temperature_c, "target_temperature_c"
+            )
+            if indoor_temperature_c < target_temperature:
+                hvac_thermal_power = config.heating_power
+            elif indoor_temperature_c > target_temperature:
+                hvac_thermal_power = -config.cooling_power
+        else:
+            raise ValueError("HVAC cannot run when its mode is off")
+    return outdoor_temperature_c + (
+        config.thermal_resistance * hvac_thermal_power
+    )

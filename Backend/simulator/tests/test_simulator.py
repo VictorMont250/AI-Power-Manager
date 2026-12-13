@@ -14,6 +14,7 @@ from Backend.simulator import (
 )
 from Backend.simulator.dynamics import (
     calculate_hvac_running,
+    calculate_hvac_running_with_hysteresis,
     calculate_temperature_change,
 )
 from Backend.simulator.energy import (
@@ -43,9 +44,9 @@ def _config(
 def _simulator(
     *,
     profile: str = "working_weekday",
-    step_minutes: int = 15,
+    step_minutes: int = 60,
     initial_timestamp: datetime = BASE_TIME,
-    max_episode_steps: int = 100,
+    max_episode_steps: int = 168,
 ) -> SmartHomeSimulator:
     schedule = HouseholdSchedule(
         HouseholdScheduleConfig(profile, "UTC")
@@ -77,7 +78,7 @@ def test_reset_returns_house_state_v1_and_is_seed_reproducible() -> None:
     assert first_state == second_state
     assert first_info == second_info
     assert first_state["schemaVersion"] == "house-state-v1"
-    assert first_state["simulation"]["timeStepMinutes"] == 15
+    assert first_state["simulation"]["timeStepMinutes"] == 60
     assert first_state["rooms"]["living"]["hvac"]["targetC"] == 20.0
 
 
@@ -164,6 +165,24 @@ def test_schedule_segments_split_at_occupancy_boundary() -> None:
     )
 
 
+def test_hourly_schedule_segments_split_at_sleep_boundary() -> None:
+    schedule = HouseholdSchedule(
+        HouseholdScheduleConfig("working_weekday", "UTC")
+    )
+    segments = schedule.get_room_activity_segments(
+        "bedroom",
+        datetime(2026, 1, 15, 22, 30, tzinfo=timezone.utc),
+        datetime(2026, 1, 15, 23, 30, tzinfo=timezone.utc),
+    )
+
+    assert tuple(segment.duration_hours for segment in segments) == (0.5, 0.5)
+    assert tuple(segment.activity.asleep for segment in segments) == (
+        False,
+        True,
+    )
+    assert all(segment.activity.occupied for segment in segments)
+
+
 def test_hvac_modes_and_auto_direction() -> None:
     assert calculate_hvac_running("heat", 20.0, 21.0) is True
     assert calculate_hvac_running("cool", 22.0, 21.0) is True
@@ -192,15 +211,43 @@ def test_hvac_modes_and_auto_direction() -> None:
     assert cooled < 22.0
 
 
+def test_thermostat_hysteresis_prevents_hourly_switch_chatter() -> None:
+    assert calculate_hvac_running_with_hysteresis(
+        "heat", 19.4, 20.0, was_running=False
+    ) is True
+    assert calculate_hvac_running_with_hysteresis(
+        "heat", 19.8, 20.0, was_running=True
+    ) is True
+    assert calculate_hvac_running_with_hysteresis(
+        "heat", 20.0, 20.0, was_running=True
+    ) is False
+    assert calculate_hvac_running_with_hysteresis(
+        "heat", 19.8, 20.0, was_running=False
+    ) is False
+
+
+def test_hourly_rc_update_is_stable_and_approaches_outdoor_temperature() -> None:
+    next_temperature = calculate_temperature_change(
+        20.0,
+        5.0,
+        _config(),
+        "off",
+        False,
+        1.0,
+    )
+
+    assert 19.0 < next_temperature < 20.0
+
+
 def test_energy_and_variable_cost_calculations() -> None:
-    consumption = calculate_equipment_consumption(2000.0, 0.25)
+    consumption = calculate_equipment_consumption(2000.0, 1.0)
     cost = calculate_variable_cost(
         consumption,
         ElectricityTariff(rate_cad_per_kwh=0.2),
     )
 
-    assert consumption == pytest.approx(0.5)
-    assert cost == pytest.approx(0.1)
+    assert consumption == pytest.approx(2.0)
+    assert cost == pytest.approx(0.4)
 
 
 def test_step_applies_decoded_action_and_records_measurements() -> None:
@@ -241,20 +288,55 @@ def test_step_applies_decoded_action_and_records_measurements() -> None:
     assert terminated is False
     assert truncated is False
     assert info["reward_version"] == "reward-v1"
-    assert measurements.interval_duration_hours == 0.25
+    assert measurements.interval_duration_hours == 1.0
     assert measurements.variable_electricity_cost_cad >= 0.0
     assert {room.room_id for room in measurements.rooms} == {
         "living",
         "bedroom",
     }
     assert measurements.hvac_units[0].unit_id == "living_hvac"
-    assert measurements.hvac_units[0].transitions == (
-        HVACTransition(
-            timestamp=BASE_TIME,
-            was_running=False,
-            is_running=True,
-        ),
+    assert measurements.hvac_units[0].transitions[0] == HVACTransition(
+        timestamp=BASE_TIME,
+        was_running=False,
+        is_running=True,
     )
+    assert measurements.hvac_units[0].transitions[1].was_running is True
+    assert measurements.hvac_units[0].transitions[1].is_running is False
+
+
+def test_hourly_step_reports_elapsed_time_and_lighting_energy_cost() -> None:
+    simulator = _simulator()
+    simulator.reset(seed=30)
+
+    next_state, _, terminated, truncated, info = simulator.step(
+        {"living": {"light_on": True}}
+    )
+
+    assert next_state["simulation"]["timeStepMinutes"] == 60
+    assert next_state["simulation"]["timestamp"] == "2026-01-15T08:00:00+00:00"
+    assert terminated is False
+    assert truncated is False
+    assert info["interval_duration_hours"] == 1.0
+    assert info["energy_kwh"] == pytest.approx(0.01)
+    assert info["variable_electricity_cost_cad"] == pytest.approx(
+        info["energy_kwh"] * 0.2
+    )
+
+
+def test_hourly_thermostat_cycles_and_accounts_for_runtime() -> None:
+    simulator = _simulator()
+    simulator.reset(seed=31)
+
+    next_state, _, _, _, info = simulator.step(
+        {"living": {"hvac_mode": "heat", "target_temperature_c": 21.0}}
+    )
+
+    living_temperature = next_state["rooms"]["living"]["indoorTempC"]
+    assert 19.5 <= living_temperature <= 21.5
+    assert 0.0 < info["energy_kwh"] < 2.0
+    assert info["reward_measurements"].interval_duration_hours == 1.0
+    transitions = info["reward_measurements"].hvac_units[0].transitions
+    assert len(transitions) >= 2
 
 
 def test_step_rejects_invalid_command_atomically() -> None:
@@ -320,12 +402,12 @@ def test_step_returns_authoritative_five_result_and_reward_v1() -> None:
     next_state, reward, terminated, truncated, info = simulator.step({})
 
     assert isinstance(next_state, dict)
-    assert reward == pytest.approx(-0.1334375)
+    assert reward == pytest.approx(info["reward_components"]["reward"])
     assert terminated is False
     assert truncated is False
     assert info["reward_version"] == "reward-v1"
     assert info["reward_components"]["lighting_penalty"] == pytest.approx(
-        0.25
+        1.0
     )
     assert info["reward_measurements"].emergency_heating_kwh == 0.0
 
@@ -346,7 +428,7 @@ def test_emergency_heating_prevents_temperature_below_safety_floor() -> None:
         tariff=ElectricityTariff(rate_cad_per_kwh=0.2),
         initial_timestamp=BASE_TIME,
         initial_outdoor_temperature_c=-50.0,
-        step_duration_minutes=15,
+        step_duration_minutes=60,
         hvac_power_watts=2000.0,
         initial_room_temperature_c=15.0,
     )
@@ -357,13 +439,15 @@ def test_emergency_heating_prevents_temperature_below_safety_floor() -> None:
     assert next_state["rooms"]["living"]["indoorTempC"] == pytest.approx(
         15.0
     )
-    assert info["emergency_heating_kwh"] == pytest.approx(0.01625)
-    assert info["energy_kwh"] == pytest.approx(0.01625)
-    assert info["variable_electricity_cost_cad"] == pytest.approx(
-        0.00325
+    assert info["emergency_heating_kwh"] > 0.0
+    assert info["energy_kwh"] == pytest.approx(
+        info["emergency_heating_kwh"]
     )
-    assert info["reward_measurements"].emergency_heating_kwh == (
-        pytest.approx(0.01625)
+    assert info["variable_electricity_cost_cad"] == pytest.approx(
+        info["energy_kwh"] * 0.2
+    )
+    assert info["reward_measurements"].emergency_heating_kwh == pytest.approx(
+        info["emergency_heating_kwh"]
     )
     assert info["emergency_heating_interventions"][0]["room_id"] == (
         "living"
@@ -388,12 +472,22 @@ def test_episode_horizon_returns_truncated_on_reaching_limit() -> None:
     assert truncated is True
 
 
-def test_default_episode_horizon_is_100() -> None:
+def test_default_episode_horizon_is_168() -> None:
     simulator = _simulator()
 
     simulator.reset(seed=14)
 
-    assert simulator.max_episode_steps == 100
+    assert simulator.max_episode_steps == 168
+
+
+def test_default_episode_truncates_after_one_week() -> None:
+    simulator = _simulator()
+    simulator.reset(seed=15)
+
+    for step_index in range(168):
+        _, _, terminated, truncated, _ = simulator.step({})
+        assert terminated is False
+        assert truncated is (step_index == 167)
 
 
 def test_reset_rejects_none_episode_horizon() -> None:

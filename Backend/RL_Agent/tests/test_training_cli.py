@@ -451,7 +451,11 @@ def test_authoritative_offline_factory_returns_compatible_environment() -> None:
     assert terminated is False
     assert truncated is False
     assert info["reward_version"] == "reward-v1"
-    assert info["reward_measurements"].interval_duration_hours == 0.25
+    assert info["reward_measurements"].interval_duration_hours == 1.0
+    assert environment.config.step_duration_minutes == 60
+    assert environment.config.max_episode_steps == 168
+    assert environment.simulator.step_duration_minutes == 60
+    assert environment.simulator.max_episode_steps == 168
 
 
 def test_offline_training_configs_are_explicit_and_approved() -> None:
