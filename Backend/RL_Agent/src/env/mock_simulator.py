@@ -53,7 +53,7 @@ class MockSimulator:
         *,
         seed: int | None = 0,
         time_step_minutes: int = 60,
-        max_episode_steps: int = 100,
+        max_episode_steps: int = 168,
         time_zone: str = "UTC",
     ) -> None:
         self._validate_seed(seed)

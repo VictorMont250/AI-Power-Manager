@@ -29,6 +29,8 @@ mlflow:
   tracking_uri: "sqlite:///./reports/mlflow.db"
   experiment_name: "smart-home-rl-development"
   run_name: null
+  policy_version: null
+  scenario_id: null
 
 # All gates are false until the documented MVP and cross-team dependencies pass.
 training_gate:

@@ -28,7 +28,7 @@ Status meanings:
 | Tracked decision | Assessment | Responsible role(s) | Main RL dependency |
 |---|---|---|---|
 | Simulator reset/step interface | **Complete contract / implementation pending** | Simulator/environment owns and maintains it; Backend confirms shared boundary | Gymnasium adapter and authoritative transition validation |
-| Simulation time step | **Partial** | Simulator/environment; Backend contract owner | Adapter configuration, transition cadence, reward timing |
+| Simulation time step | **60 minutes for Simulator and RL training** | Simulator/environment implementation; RL training configuration | Other evaluation/demo callers retain their own construction-time cadence setting |
 | Application state and policy observation | **Partial** | Backend and Simulator/environment | State validation, observation mapper, PPO observation space |
 | Action constraints and command semantics | **Partial** | Internal `action-space-v1` approved; Backend and Simulator/environment confirm public contract | Public command adapter, validation, authoritative integration |
 | Occupancy profiles | **Partial** | Simulator/environment; Backend and project team for assignment and policy visibility | Approved schedules exist; profile assignment/versioning, seeded variation, and visibility remain open |
@@ -37,6 +37,27 @@ Status meanings:
 | Development-only baseline permission | **Partial / ambiguous** | Evaluation team and project team; Training supplies the proposed run plan | Whether an initial PPO experiment may start before final evaluation decisions |
 
 ## Detailed findings
+
+### Training simulation cadence and episode horizon
+
+The RL training environment uses a 60-minute simulator interval and a
+168-step episode, representing one simulated week. These are configured in
+[`configs/training_environment.yaml`](configs/training_environment.yaml) and
+consumed by `src/train/offline_environment.py`. The factory passes the
+interval to `SmartHomeSimulator` and supplies the episode limit through the
+existing `reset(options={"max_episode_steps": N})` adapter path. PPO's
+`total_timesteps` remains a separate aggregate training budget.
+
+Evaluation/demo owners can independently choose another interval and episode
+limit when constructing their simulator. This RL change does not modify their
+configuration. The shared state schema already includes `timeStepMinutes`, so
+the 60-minute value does not require a schema-version change.
+
+`gamma` remains `0.99` in the checked-in PPO configs. Since it discounts per
+decision, preserving the previous 15-minute discount rate at hourly decisions
+would suggest approximately `0.9606` (`0.99 ** 4`). This is a recommendation
+for a separately validated PPO configuration decision, not an automatic
+hyperparameter change.
 
 ### 1. Simulator reset/step interface
 
@@ -94,7 +115,7 @@ until the concrete interface and implementation are confirmed and delivered.
 
 ### 2. Simulation time step
 
-**Assessment: Partial; no approved value.**
+**Assessment: Set for Simulator and RL training; external integration remains open.**
 
 **What the documents define:** `MVP_REQUIREMENTS.md` section 3 includes
 `simulation.timeStepMinutes`, but calls the sample value an example to confirm.
@@ -106,12 +127,13 @@ working setup, not an MVP-approved RL time step. The
 [evaluation README, “Settings used in these files”](../../evaluation/README.md#settings-used-in-these-files)
 also marks its one-hour value as proposed pending approval.
 
-**Responsible:** Simulator/environment team determines the simulator cadence;
-Backend must use and expose the same value in the shared state.
+**Current setting:** Simulator and RL training use 60-minute steps and a
+168-step RL episode. The Simulator remains configurable; Backend demo and
+evaluation callers retain independent cadence settings.
 
-**Question to unblock:** “What simulation time step, in minutes, is approved
-for the authoritative simulator and for training? Is it fixed or configurable,
-and does one Gymnasium step always advance exactly one such interval?”
+**Remaining integration question:** Confirm how Backend demo and evaluation
+callers configure and expose their independently selected cadence. One
+Gymnasium step advances one configured interval.
 
 **RL dependency:** Determines transition cadence, episode length in steps,
 energy/cost aggregation, reward timing, and adapter configuration.
@@ -333,7 +355,7 @@ requires descriptive component names, approved criteria, and separately
 inspectable diagnostics. The MVP requires a reward version and run records
 that distinguish training reward from evaluation metrics.
 
-**Remaining open:** The authoritative cadence and transition-aligned
+**Remaining open:** External integration cadence and transition-aligned
 interval boundaries remain to be confirmed. The existing `SmartHomeEnv`
 reward callback is development-only and must not become an alternate scalar
 reward owner.

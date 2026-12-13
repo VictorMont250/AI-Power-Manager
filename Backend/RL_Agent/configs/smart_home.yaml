@@ -4,7 +4,8 @@ environment:
   observation_schema_version: "rl-observation-v1-not-approved"
   action_schema_version: "action-space-v1"
   reward_schema_version: "rl-reward-v0-not-approved"
-  max_episode_steps: 100
+  step_duration_minutes: 60
+  max_episode_steps: 168
 
 # Observation contents remain OPEN in MVP_REQUIREMENTS.md.
 observation:

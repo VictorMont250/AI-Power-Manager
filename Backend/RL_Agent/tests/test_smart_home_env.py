@@ -62,6 +62,8 @@ def test_load_default_environment_config() -> None:
 
     assert config.name == "SmartHomeEnv"
     assert config.observation_size == 1
+    assert config.step_duration_minutes == 60
+    assert config.max_episode_steps == 168
     assert config.action_space_type == "MultiDiscrete"
     assert config.action_nvec == (2, 4, 25, 2, 4, 25)
     assert config.action_size is None
@@ -110,6 +112,25 @@ def test_config_rejects_invalid_limits() -> None:
         EnvironmentConfig.from_mapping(data)
 
 
+def test_config_rejects_nonpositive_simulation_step_duration() -> None:
+    data = {
+        "environment": {
+            "name": "SmartHomeEnv",
+            "version": "test",
+            "observation_schema_version": "test-observation",
+            "action_schema_version": "test-action",
+            "reward_schema_version": "test-reward",
+            "step_duration_minutes": 0,
+            "max_episode_steps": 168,
+        },
+        "observation": {"size": 1},
+        "action": {"size": 1},
+    }
+
+    with pytest.raises(ValueError, match="step_duration_minutes"):
+        EnvironmentConfig.from_mapping(data)
+
+
 def test_reset_and_step_lifecycle_with_authoritative_simulator_interface() -> None:
     simulator = FakeSimulator()
     env = SmartHomeEnv(simulator=simulator)
@@ -123,7 +144,7 @@ def test_reset_and_step_lifecycle_with_authoritative_simulator_interface() -> No
             42,
             {
                 "scenario": "test",
-                "max_episode_steps": 100,
+                "max_episode_steps": 168,
             },
         )
     ]
@@ -266,8 +287,8 @@ def test_seeded_resets_are_forwarded_and_repeatable_with_fake() -> None:
 
     np.testing.assert_array_equal(observation_a, observation_b)
     assert simulator.reset_calls == [
-        (123, {"max_episode_steps": 100}),
-        (123, {"max_episode_steps": 100}),
+        (123, {"max_episode_steps": 168}),
+        (123, {"max_episode_steps": 168}),
     ]
 
 

@@ -21,6 +21,12 @@ class MLflowRun:
         mlflow.set_tracking_uri(self.config.mlflow.tracking_uri)
         mlflow.set_experiment(self.config.mlflow.experiment_name)
         self.active_run = mlflow.start_run(run_name=self.config.mlflow.run_name)
+        tags = {"runType": "training"}
+        if self.config.mlflow.policy_version is not None:
+            tags["policyVersion"] = self.config.mlflow.policy_version
+        if self.config.mlflow.scenario_id is not None:
+            tags["scenarioId"] = self.config.mlflow.scenario_id
+        mlflow.set_tags(tags)
         return self
 
     def __exit__(
@@ -43,6 +49,13 @@ class MLflowRun:
         step: int | None = None,
     ) -> None:
         mlflow.log_metrics(dict(metrics), step=step)
+
+    def log_stop_reason(self, stop_reason: str) -> None:
+        """Log a known run stop reason before the active run is finalized."""
+
+        if not stop_reason.strip():
+            raise ValueError("stop_reason must not be empty")
+        mlflow.set_tag("stopReason", stop_reason)
 
     def log_artifacts(self, directory: str | Path) -> None:
         artifact_directory = Path(directory)

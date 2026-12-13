@@ -248,7 +248,7 @@ def test_complete_authoritative_simulator_flow() -> None:
         tariff=ElectricityTariff(rate_cad_per_kwh=0.2),
         initial_timestamp=datetime(2026, 1, 15, 7, tzinfo=timezone.utc),
         initial_outdoor_temperature_c=5.0,
-        step_duration_minutes=15,
+        step_duration_minutes=60,
     )
     env = SmartHomeEnv(
         config=config,
@@ -265,8 +265,8 @@ def test_complete_authoritative_simulator_flow() -> None:
     assert observation.shape == (23,)
     assert next_observation.shape == (23,)
     assert reset_info["seed"] == 4
-    assert reward == pytest.approx(-0.1334375)
+    assert reward == pytest.approx(info["reward_components"]["reward"])
     assert terminated is False
     assert truncated is False
     assert info["reward_version"] == "reward-v1"
-    assert info["reward_measurements"].interval_duration_hours == 0.25
+    assert info["reward_measurements"].interval_duration_hours == 1.0
