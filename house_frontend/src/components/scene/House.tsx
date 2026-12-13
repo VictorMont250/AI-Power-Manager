@@ -62,15 +62,16 @@ function Room({ id, room }: { id: RoomId; room: RoomState }) {
 
 /** Plain box walls, used while the wall models load and if they cannot be loaded. */
 function BoxWalls({ total }: { total: number }) {
+  const half = total / 2; // the house spans x from -half to half
   return (
     <>
-      <Wall position={[0.5, WALL_HEIGHT / 2, -DEPTH / 2]} size={[total, WALL_HEIGHT, WALL]} />
-      <Wall position={[0.5, 0.25, DEPTH / 2]} size={[total, 0.5, WALL]} />
-      <Wall position={[0.5 - total / 2, WALL_HEIGHT / 2, 0]} size={[WALL, WALL_HEIGHT, DEPTH]} />
-      <Wall position={[0.5 + total / 2, WALL_HEIGHT / 2, 0]} size={[WALL, WALL_HEIGHT, DEPTH]} />
-      {/* the wall between the rooms, with a 1.2 m gap in the middle for the doorway */}
-      <Wall position={[1, WALL_HEIGHT / 2, -1.8]} size={[WALL, WALL_HEIGHT, 2.4]} />
-      <Wall position={[1, WALL_HEIGHT / 2, 1.8]} size={[WALL, WALL_HEIGHT, 2.4]} />
+      <Wall position={[0, WALL_HEIGHT / 2, -DEPTH / 2]} size={[total, WALL_HEIGHT, WALL]} />
+      <Wall position={[0, 0.25, DEPTH / 2]} size={[total, 0.5, WALL]} />
+      <Wall position={[-half, WALL_HEIGHT / 2, 0]} size={[WALL, WALL_HEIGHT, DEPTH]} />
+      <Wall position={[half, WALL_HEIGHT / 2, 0]} size={[WALL, WALL_HEIGHT, DEPTH]} />
+      {/* the wall between the rooms, with a 2 m gap in the middle for the doorway */}
+      <Wall position={[1, WALL_HEIGHT / 2, -2]} size={[WALL, WALL_HEIGHT, 2]} />
+      <Wall position={[1, WALL_HEIGHT / 2, 2]} size={[WALL, WALL_HEIGHT, 2]} />
     </>
   );
 }

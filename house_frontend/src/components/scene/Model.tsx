@@ -7,9 +7,13 @@ import { Box3, Mesh, MeshStandardMaterial, Vector3, type Material } from "three"
 /**
  * How big to draw a model. The file's own size does not matter, because we measure it:
  *  - { longest: 2 }       scale evenly so its longest side is 2 m (furniture)
- *  - { box: [w, h, d] }   stretch to exactly this box in metres (wall pieces)
+ *  - { box: [w, h, d] }   stretch to exactly this box in metres
+ *  - { scale: [x, y, z] } multiply the file's own size (1 = as modelled; wall pieces use this)
  */
-export type Fit = { longest: number } | { box: [number, number, number] };
+export type Fit =
+  | { longest: number }
+  | { box: [number, number, number] }
+  | { scale: [number, number, number] };
 
 type Props = {
   url: string;
@@ -26,7 +30,8 @@ const GLOW = "#ffd27a";
 export default function Model({ url, fit, position = [0, 0, 0], yaw = 0, lift = 0, glow }: Props) {
   const { scene } = useGLTF(url);
   const isLamp = glow !== undefined;
-  const fitKey = "longest" in fit ? `l${fit.longest}` : `b${fit.box.join(",")}`;
+  const fitKey =
+    "longest" in fit ? `l${fit.longest}` : "box" in fit ? `b${fit.box.join(",")}` : `s${fit.scale.join(",")}`;
 
   const placed = useMemo(() => {
     const root = scene.clone(true);
@@ -49,7 +54,9 @@ export default function Model({ url, fit, position = [0, 0, 0], yaw = 0, lift = 
             const k = fit.longest / Math.max(size.x, size.y, size.z);
             return [k, k, k];
           })()
-        : [fit.box[0] / size.x, fit.box[1] / size.y, fit.box[2] / size.z];
+        : "box" in fit
+          ? [fit.box[0] / size.x, fit.box[1] / size.y, fit.box[2] / size.z]
+          : fit.scale;
     return { root, scale, offset: [-center.x, -box.min.y, -center.z] as [number, number, number] };
     // `fit` is a plain object that changes identity every render, so fitKey stands in for it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
