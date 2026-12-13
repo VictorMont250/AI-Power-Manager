@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { mockRuns } from "@/lib/mock_data";
+import { findRun } from "@/lib/runs";
 import { formatWhen } from "@/lib/format";
+import Scorecard from "@/components/runs/scorecard";
 import RunStatus from "@/components/runs/run-status";
 import TrainingProgress from "@/components/runs/training-progress";
 import RunPlayer from "@/components/scene/RunPlayer";
@@ -17,17 +18,18 @@ type Props = {
 export default async function RunDetails({ params }: Props) {
   const { runId } = await params;
 
-  const run = mockRuns.find((item) => item.id === runId);
+  const run = await findRun(runId);
 
   if (!run) {
     notFound();
   }
 
   const facts = [
+    ...(run.name ? [{ label: "Run id", value: run.id.slice(0, 8), cap: false }] : []),
     { label: "Type", value: run.runType, cap: true },
     { label: "Seed", value: String(run.seed), cap: false },
     { label: "Policy", value: run.policyVersion ?? "none yet", cap: false },
-    ...(run.scenarioId ? [{ label: "Scenario", value: run.scenarioId, cap: true }] : []),
+    ...(run.scenarioId ? [{ label: "Scenario", value: run.scenarioId, cap: false }] : []),
     { label: "Created", value: formatWhen(run.createdAt), cap: false },
   ];
 
@@ -37,7 +39,7 @@ export default async function RunDetails({ params }: Props) {
         Back to runs
       </Link>
 
-      <PageHeader title={run.id} actions={<RunStatus status={run.status} />} />
+      <PageHeader title={run.name ?? run.id} actions={<RunStatus status={run.status} />} />
 
       <Panel className="mb-6">
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
@@ -53,6 +55,15 @@ export default async function RunDetails({ params }: Props) {
 
       {run.runType === "training" && (
         <TrainingProgress runId={run.id} stopReason={run.stopReason} />
+      )}
+
+      {run.runType === "evaluation" && run.metrics && <Scorecard metrics={run.metrics} />}
+
+      {run.runType === "evaluation" && (
+        <p className="mb-4 text-sm text-muted">
+          The replay below runs the demo simulator for this seed. It is a way to watch the house, and
+          does not reproduce this run&apos;s own trajectory.
+        </p>
       )}
 
       {run.runType === "evaluation" && (

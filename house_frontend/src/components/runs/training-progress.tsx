@@ -79,7 +79,7 @@ export default function TrainingProgress({ runId, stopReason }: Props) {
               ]}
             />
           </Panel>
-          <Panel title="Reward by part" className="lg:col-span-2">
+          <Panel title="Reward parts, per training step" className="lg:col-span-2">
             <LineChart
               label="Reward by part over training steps"
               xMax={data.targetSteps}

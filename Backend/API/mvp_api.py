@@ -616,6 +616,46 @@ MLFLOW_DB_PATH = os.environ.get(
     os.path.join(_REPO_ROOT, "Backend", "RL_Agent", "reports", "mlflow.db"))
 
 
+# The training team shares the database zipped (the file is large). When a zip sits
+# next to the database, unpack it at startup so nobody has to do it by hand.
+MLFLOW_ZIP_PATH = os.environ.get(
+    "MLFLOW_ZIP_PATH",
+    os.path.join(os.path.dirname(MLFLOW_DB_PATH), "mlflow.zip"))
+
+
+def unpack_mlflow_zip():
+    """Unpack MLFLOW_ZIP_PATH to MLFLOW_DB_PATH when the database is missing
+    or the zip is newer than it. Returns a one-line status for the startup
+    log. Never raises: a bad zip must not stop the rest of the API."""
+    import shutil
+    import sqlite3
+    import zipfile
+    if not os.path.isfile(MLFLOW_ZIP_PATH):
+        return "no zip at %s" % MLFLOW_ZIP_PATH
+    if os.path.isfile(MLFLOW_DB_PATH) and \
+            os.path.getmtime(MLFLOW_DB_PATH) >= os.path.getmtime(MLFLOW_ZIP_PATH):
+        return "database is up to date with %s" % MLFLOW_ZIP_PATH
+    tmp = MLFLOW_DB_PATH + ".unpacking"
+    try:
+        with zipfile.ZipFile(MLFLOW_ZIP_PATH) as z:
+            names = [n for n in z.namelist() if n.endswith(".db")]
+            if not names:
+                return "no .db file inside %s" % MLFLOW_ZIP_PATH
+            os.makedirs(os.path.dirname(MLFLOW_DB_PATH), exist_ok=True)
+            with z.open(names[0]) as src, open(tmp, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        # Only replace the old database once the new one opens as a real one.
+        con = sqlite3.connect("file:%s?mode=ro" % tmp, uri=True)
+        runs = con.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+        con.close()
+        os.replace(tmp, MLFLOW_DB_PATH)
+        return "unpacked %s: %d runs" % (MLFLOW_ZIP_PATH, runs)
+    except Exception as e:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return "could not unpack %s: %s" % (MLFLOW_ZIP_PATH, e)
+
+
 def _mlflow_source():
     """Describe the local MLflow store this API reads (never raises)."""
     return {"type": "mlflow-sqlite", "path": MLFLOW_DB_PATH,
@@ -741,16 +781,17 @@ def _history_via_sqlite(run_id):
 
 
 def _run_type(run):
-    """A run's type from its tags: the runType tag Victor's training
-          logger sets, or 'evaluation' for runs carrying Satya's evaluation
-              tag. None when a run carries neither."""
-      tags = run.get("tags") or {}
-      for key in ("runType", "runtype", "run_type", "type"):
-                if tags.get(key):
-                              return str(tags[key]).lower()
-                      if "evaluation" in tags:
-                                return "evaluation"
-                            return None
+    """A run's type from its tags: the runType tag the training and
+    evaluation loggers set, or 'evaluation' for runs carrying an
+    evaluation tag. None when a run carries neither."""
+    tags = run.get("tags") or {}
+    for key in ("runType", "runtype", "run_type", "type"):
+        if tags.get(key):
+            return str(tags[key]).lower()
+    if "evaluation" in tags:
+        return "evaluation"
+    return None
+
 
 def training_runs(runtype=None):
     """training-runs-v1: every run in the local MLflow store, newest
@@ -766,13 +807,34 @@ def training_runs(runtype=None):
                 "runs": []}
     runs, reader = _read_runs()
     if runtype:
-              runs = [r for r in runs if _run_type(r) == runtype.lower()]
+        runs = [r for r in runs if _run_type(r) == runtype.lower()]
     src["reader"] = reader
     return {"schemaVersion": "runs-v1", "source": src,
             "runs": runs}
 
 
-def training_run_detail(run_id):
+def _downsample(points, max_points):
+    """Average a long metric history down to at most `max_points` points.
+
+    Per-step metrics reach hundreds of thousands of points (about 100 MB
+    for one training run), far more than a chart can draw. Each bucket
+    keeps its mean value and its last step/timestamp.
+    """
+    n = len(points)
+    if not max_points or n <= max_points:
+        return points
+    out = []
+    for i in range(max_points):
+        chunk = points[i * n // max_points:(i + 1) * n // max_points]
+        if not chunk:
+            continue
+        out.append({"step": chunk[-1]["step"],
+                    "value": sum(p["value"] for p in chunk) / len(chunk),
+                    "timestamp": chunk[-1]["timestamp"]})
+    return out
+
+
+def training_run_detail(run_id, max_points=None):
     """training-run-v1 for one run: info plus full metric histories for
     charting. Returns (code, obj) like run_batch/demo_step: 404 with an
     error object when the run id is unknown."""
@@ -790,6 +852,8 @@ def training_run_detail(run_id):
         history = _history_via_sqlite(run_id)
     if history is None:
         return 404, {"error": "unknown run '%s'" % run_id}
+    if max_points:
+        history = {k: _downsample(v, max_points) for k, v in history.items()}
     return 200, {"schemaVersion": "run-v1", "source": src,
                  "run": run, "history": history}
 # --------------------------------------------------------------------------
@@ -826,8 +890,8 @@ class H(BaseHTTPRequestHandler):
                                                     "inference-batch-v1",
                                                     "demo-step-v1",
                                                     "demo-run-v1",
-                    "runs-v1", "run-v1"]})
-          if u.path == "/api/mvp/policies":
+                                                    "runs-v1", "run-v1"]})
+            if u.path == "/api/mvp/policies":
                 return self._send(200, {"policies": policies()})
             if u.path == "/api/mvp/scenarios":
                 return self._send(200, {
@@ -848,15 +912,14 @@ class H(BaseHTTPRequestHandler):
                     one("scenario", "routine"), int(one("step", "7")),
                     seed=int(one("seed", str(DEMO_SEED))),
                     start_date=one("startDate")))
-        if u.path == "/api/mvp/runs":
-                      q = parse_qs(u.query)
-                      run_id = (q.get("runId") or [None])[0]
-                      if run_id:
-                                        code, obj = training_run_detail(run_id)
-                                        return self._send(code, obj)
-                                    return self._send(200, training_runs(
-                                                      (q.get("runtype") or [None])[0]))
-return self._send(404, {"error": "not found", "path": u.path})
+            if u.path == "/api/mvp/runs":
+                run_id = one("runId")
+                if run_id:
+                    code, obj = training_run_detail(
+                        run_id, int(one("maxPoints", "0")) or None)
+                    return self._send(code, obj)
+                return self._send(200, training_runs(one("runtype")))
+            return self._send(404, {"error": "not found", "path": u.path})
         except ValueError as e:
             return self._send(400, {"error": str(e)})
         except Exception as e:
@@ -884,5 +947,6 @@ return self._send(404, {"error": "not found", "path": u.path})
 
 
 if __name__ == "__main__":
+    print("MLflow: " + unpack_mlflow_zip(), flush=True)
     port = int(os.environ.get("MVP_API_PORT", "8138"))
     ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()

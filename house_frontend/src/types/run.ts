@@ -33,4 +33,6 @@ export type Run = RunSummary & {
   scenarioId?: string;
   stopReason?: RunStopReason;
   errorMessage?: string;
+  name?: string;
+  metrics?: Record<string, number>;
 };
