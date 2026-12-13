@@ -26,7 +26,8 @@ import json
 import math
 import os
 import urllib.parse
-from datetime import date, datetime
+from urllib.parse import parse_qs
+from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import api as core
@@ -597,6 +598,200 @@ def run_loop(body):
                  "totals": totals, "summary": summary, "steps": steps}
 
 
+
+# --------------------------------------------------------------------------
+# Training runs - local MLflow (team decision 2026-12-11: MLflow stays
+# local; Priscilla's training page reads runs/metrics through this API)
+# --------------------------------------------------------------------------
+
+# Victor's training configs (Backend/RL_Agent/configs/ppo_training.yaml)
+# set mlflow.tracking_uri to "sqlite:///./reports/mlflow.db". The "./" is
+# the folder the training CLI is launched from (Backend/RL_Agent), so the
+# database lands at Backend/RL_Agent/reports/mlflow.db. Set the
+# MLFLOW_DB_PATH environment variable when the file lives elsewhere.
+_REPO_ROOT = os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))))
+MLFLOW_DB_PATH = os.environ.get(
+    "MLFLOW_DB_PATH",
+    os.path.join(_REPO_ROOT, "Backend", "RL_Agent", "reports", "mlflow.db"))
+
+
+def _mlflow_source():
+    """Describe the local MLflow store this API reads (never raises)."""
+    return {"type": "mlflow-sqlite", "path": MLFLOW_DB_PATH,
+            "available": os.path.isfile(MLFLOW_DB_PATH)}
+
+
+def _iso_from_ms(ms):
+    """MLflow epoch milliseconds -> ISO 8601 (UTC), or None."""
+    if ms is None:
+        return None
+    return datetime.fromtimestamp(ms / 1000.0,
+                                  tz=timezone.utc).isoformat()
+
+
+def _run_shape(run_id, name, status, experiment, start_ms, end_ms,
+               tags, params, metrics):
+    """The one run shape both readers produce (camelCase, like the rest
+    of this API). `metrics` holds each metric's LATEST value."""
+    return {"runId": run_id, "name": name, "status": status,
+            "experiment": experiment,
+            "startTime": _iso_from_ms(start_ms),
+            "endTime": _iso_from_ms(end_ms),
+            "tags": tags, "params": params, "metrics": metrics}
+
+
+def _runs_via_client():
+    """Run list through MLflow's own client (the preferred reader)."""
+    from mlflow.tracking import MlflowClient
+    client = MlflowClient(tracking_uri="sqlite:///" + MLFLOW_DB_PATH)
+    out = []
+    for exp in client.search_experiments():
+        for run in client.search_runs([exp.experiment_id],
+                                      max_results=500):
+            out.append(_run_shape(
+                run.info.run_id, run.info.run_name, run.info.status,
+                exp.name, run.info.start_time, run.info.end_time,
+                dict(run.data.tags), dict(run.data.params),
+                dict(run.data.metrics)))
+    out.sort(key=lambda r: r["startTime"] or "", reverse=True)
+    return out
+
+
+def _runs_via_sqlite():
+    """Run list from direct stdlib reads of the MLflow schema.
+
+    Fallback for API environments without the mlflow package. Only the
+    stable tables are used: experiments / runs / tags / params /
+    latest_metrics, joined on run_uuid.
+    """
+    import sqlite3
+    con = sqlite3.connect("file:%s?mode=ro" % MLFLOW_DB_PATH, uri=True)
+    try:
+        con.row_factory = sqlite3.Row
+        exp_names = {r["experiment_id"]: r["name"] for r in con.execute(
+            "SELECT experiment_id, name FROM experiments")}
+        out = []
+        for row in con.execute(
+                "SELECT * FROM runs WHERE lifecycle_stage = 'active'"):
+            rid = row["run_uuid"]
+
+            def kv(table):
+                return {r["key"]: r["value"] for r in con.execute(
+                    "SELECT key, value FROM %s WHERE run_uuid = ?"
+                    % table, (rid,))}
+
+            out.append(_run_shape(
+                rid, row["name"], row["status"],
+                exp_names.get(row["experiment_id"]),
+                row["start_time"], row["end_time"],
+                kv("tags"), kv("params"), kv("latest_metrics")))
+        out.sort(key=lambda r: r["startTime"] or "", reverse=True)
+        return out
+    finally:
+        con.close()
+
+
+def _read_runs():
+    """(runs, reader-name): MLflow client first, sqlite fallback."""
+    try:
+        return _runs_via_client(), "mlflow-client"
+    except Exception:
+        return _runs_via_sqlite(), "sqlite"
+
+
+def _history_via_client(run_id):
+    """{metricKey: [{step, value, timestamp}, ...]} via the client."""
+    from mlflow.tracking import MlflowClient
+    client = MlflowClient(tracking_uri="sqlite:///" + MLFLOW_DB_PATH)
+    run = client.get_run(run_id)
+    if run is None:
+        return None
+    history = {}
+    for key in run.data.metrics:
+        points = client.get_metric_history(run_id, key)
+        history[key] = [{"step": p.step, "value": p.value,
+                         "timestamp": _iso_from_ms(p.timestamp)}
+                        for p in points]
+    return history
+
+
+def _history_via_sqlite(run_id):
+    """{metricKey: [{step, value, timestamp}, ...]} via stdlib sqlite."""
+    import sqlite3
+    con = sqlite3.connect("file:%s?mode=ro" % MLFLOW_DB_PATH, uri=True)
+    try:
+        con.row_factory = sqlite3.Row
+        found = con.execute(
+            "SELECT 1 FROM runs WHERE run_uuid = ?",
+            (run_id,)).fetchone()
+        if not found:
+            return None
+        history = {}
+        for r in con.execute(
+                "SELECT key, value, step, timestamp FROM metrics "
+                "WHERE run_uuid = ? ORDER BY key, step, timestamp",
+                (run_id,)):
+            history.setdefault(r["key"], []).append(
+                {"step": r["step"], "value": r["value"],
+                 "timestamp": _iso_from_ms(r["timestamp"])})
+        return history
+    finally:
+        con.close()
+
+
+def _run_type(run):
+    """A run's type from its tags: the runType tag Victor's training
+          logger sets, or 'evaluation' for runs carrying Satya's evaluation
+              tag. None when a run carries neither."""
+      tags = run.get("tags") or {}
+      for key in ("runType", "runtype", "run_type", "type"):
+                if tags.get(key):
+                              return str(tags[key]).lower()
+                      if "evaluation" in tags:
+                                return "evaluation"
+                            return None
+
+def training_runs(runtype=None):
+    """training-runs-v1: every run in the local MLflow store, newest
+    first, with tags, params and each metric's latest value.
+
+    Before the first training run (or if the database is not there yet)
+    this returns an empty list with source.available = false — the
+    training page renders an empty state instead of hitting an error.
+    """
+    src = _mlflow_source()
+    if not src["available"]:
+        return {"schemaVersion": "runs-v1", "source": src,
+                "runs": []}
+    runs, reader = _read_runs()
+    if runtype:
+              runs = [r for r in runs if _run_type(r) == runtype.lower()]
+    src["reader"] = reader
+    return {"schemaVersion": "runs-v1", "source": src,
+            "runs": runs}
+
+
+def training_run_detail(run_id):
+    """training-run-v1 for one run: info plus full metric histories for
+    charting. Returns (code, obj) like run_batch/demo_step: 404 with an
+    error object when the run id is unknown."""
+    src = _mlflow_source()
+    if not src["available"]:
+        return 404, {"error": "no local MLflow store found",
+                     "source": src}
+    runs, _reader = _read_runs()
+    run = next((r for r in runs if r["runId"] == run_id), None)
+    if run is None:
+        return 404, {"error": "unknown run '%s'" % run_id}
+    try:
+        history = _history_via_client(run_id)
+    except Exception:
+        history = _history_via_sqlite(run_id)
+    if history is None:
+        return 404, {"error": "unknown run '%s'" % run_id}
+    return 200, {"schemaVersion": "run-v1", "source": src,
+                 "run": run, "history": history}
 # --------------------------------------------------------------------------
 # HTTP surface
 # --------------------------------------------------------------------------
@@ -630,8 +825,9 @@ class H(BaseHTTPRequestHandler):
                                                     "policy-decision-v1",
                                                     "inference-batch-v1",
                                                     "demo-step-v1",
-                                                    "demo-run-v1"]})
-            if u.path == "/api/mvp/policies":
+                                                    "demo-run-v1",
+                    "runs-v1", "run-v1"]})
+          if u.path == "/api/mvp/policies":
                 return self._send(200, {"policies": policies()})
             if u.path == "/api/mvp/scenarios":
                 return self._send(200, {
@@ -652,7 +848,15 @@ class H(BaseHTTPRequestHandler):
                     one("scenario", "routine"), int(one("step", "7")),
                     seed=int(one("seed", str(DEMO_SEED))),
                     start_date=one("startDate")))
-            return self._send(404, {"error": "not found", "path": u.path})
+        if u.path == "/api/mvp/runs":
+                      q = parse_qs(u.query)
+                      run_id = (q.get("runId") or [None])[0]
+                      if run_id:
+                                        code, obj = training_run_detail(run_id)
+                                        return self._send(code, obj)
+                                    return self._send(200, training_runs(
+                                                      (q.get("runtype") or [None])[0]))
+return self._send(404, {"error": "not found", "path": u.path})
         except ValueError as e:
             return self._send(400, {"error": str(e)})
         except Exception as e:
