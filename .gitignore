@@ -14,8 +14,6 @@ coverage.xml
 htmlcov/
 .mypy_cache/
 .ruff_cache/
-checkpoints/
-mlruns/
 *.egg-info/
 mlflow.db
 
