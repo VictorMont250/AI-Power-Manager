@@ -57,7 +57,8 @@ def _config_mapping() -> dict[str, object]:
         "ppo": {
             "learning_rate": 0.0003,
             "n_steps": 64,
-            "batch_size": 64,
+            "batch_size": 40,
+            "n_envs": 5,
             "n_epochs": 2,
             "gamma": 0.99,
             "gae_lambda": 0.95,
