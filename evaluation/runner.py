@@ -1,211 +1,447 @@
-"""Tests that evaluation runs save a trajectory that really replays.
+"""Evaluation runner for AI Power Manager (evaluation lane).
 
-Uses a small deterministic fake simulator (seeded RNG, house-state-v1
-shape), so it runs without the RL_Agent package. Run from repo root:
+Runs one policy through the simulator environment, records a trajectory
+in scorecard-v1 input format, computes the scorecard, and logs the run
+to the shared local MLflow database.
 
-    python -m pytest evaluation/test_runner_replay.py
+Loop (identical for both policies, so the comparison is fair):
+
+    env = create_environment()                 # Backend/RL_Agent
+    obs, info = env.reset(seed=42)
+    house_state = env.simulator.get_house_state_v1()
+    for step in range(max_steps):
+        raw_action = policy(obs, house_state)  # baseline or PPO
+        obs, reward, terminated, truncated, info = env.step(raw_action)
+        house_state = env.simulator.get_house_state_v1()
+        trajectory.append(translate_step(house_state, info, ...))
+    scorecard = compute_scorecard(trajectory)
+
+Policy adapters
+---------------
+- Baseline: ``RuleBasedBaseline.predict(observation, deterministic=True)``
+  returns ``(action, None)``; needs normalization means/stds mappings
+  over CONTINUOUS_FEATURES (identity stats match create_environment).
+- PPO: ``SmartHomeAgent.predict(house_state)["rawAction"]``
+  (house-state-v1 dict in, agent-command-v1 dict out; PR #24).
+
+Translation (verified against main Dec 12, 2026)
+------------------------------------------------
+house-state-v1 rooms is a dict {room_id: {occupied, indoorTempC,
+lightOn, hvac: {mode, targetC, running}}}; price is
+electricity.pricePerKwh. Simulator info keys: energy_kwh,
+variable_electricity_cost_cad, interval_duration_hours,
+reward_components. ``asleep`` is not exported in house-state-v1; the
+runner reads it from simulator.get_state() so sleeping rooms use the
+sleeping comfort band.
+
+Known gaps (documented, never hidden):
+1. hvac mode "auto" is not a scorecard-v1 mode; recorded as "fan"
+   placeholder for switching counts and counted in auto_hvac_steps.
+2. create_environment() hardcodes working_weekday, 15-minute steps,
+   max 100 steps. Canonical scenarios S1-S6 are not wired to the
+   simulator yet; ``scenario`` is a logging label. 100 x 15 min = 25 h;
+   a true week at 15-minute steps is 672 steps.
+3. Identity normalization stats; no VecNormalize artifact in PR #24.
+4. Scorecard JSON artifact is best-effort: a shared mlflow.db may
+   store artifact paths from another machine. Metrics/tags still log.
+
+MLflow: same local DB the backend reads in PR #25
+(Backend/RL_Agent/reports/mlflow.db, run from repo root), tags
+runType=evaluation (PR #25 filter checks runType first),
+policyVersion, scenario; scorecard metrics logged unfiltered.
 """
 
 from __future__ import annotations
 
 import json
-import random
-import tempfile
-import unittest
-from pathlib import Path
+import os
+from dataclasses import asdict, dataclass, field, is_dataclass
+from datetime import date, datetime
+from typing import Any, Callable, Mapping, Optional, Sequence
 
-from evaluation.runner import (
-    TRAJECTORY_SCHEMA,
-    baseline_policy,
-    load_trajectory,
-    replay_trajectory,
-    run_evaluation,
+from evaluation.scorecard import Scorecard, compute_scorecard
+
+DEFAULT_SEED = 42
+DEFAULT_TRACKING_URI = "sqlite:///" + os.environ.get(
+    "MLFLOW_DB_PATH",
+    "Backend/RL_Agent/reports/mlflow.db",
 )
+DEFAULT_EXPERIMENT = "smart-home-rl-offline"
 
-ROOMS = ("living", "bedroom")
-MODES = ("off", "heat", "cool", "auto")
-
-
-class _Room:
-    def __init__(self, asleep: bool) -> None:
-        self.asleep = asleep
+_HVAC_SCORECARD_MODES = {"off", "heat", "cool", "fan"}
 
 
-class _State:
-    def __init__(self, rooms: dict) -> None:
-        self.rooms = rooms
+@dataclass
+class EvaluationResult:
+    """One policy x one scenario evaluation run."""
 
+    policy_version: str
+    scenario: str
+    seed: int
+    scorecard: Scorecard
+    trajectory: list[dict[str, Any]]
+    asleep_known: bool
+    auto_hvac_steps: int
+    stop_reason: str  # "max_steps" | "terminated" | "truncated"
+    mlflow_run_id: Optional[str] = None
+    reward_components_total: dict[str, float] = field(default_factory=dict)
+    decision_trace: list[dict[str, Any]] = field(default_factory=list)
 
-class FakeSimulator:
-    def __init__(self) -> None:
-        self.rng = random.Random(0)
-        self.step_index = 0
-        self.rooms: dict = {}
-
-    def reset(self, seed: int) -> None:
-        self.rng = random.Random(seed)
-        self.step_index = 0
-        self.rooms = {
-            room: {
-                "occupied": room == "bedroom",
-                "indoorTempC": 18.0 + self.rng.random(),
-                "lightOn": False,
-                "hvac": {"mode": "off", "targetC": None, "running": False},
-            }
-            for room in ROOMS
-        }
-
-    def apply(self, action) -> float:
-        energy = 0.0
-        for i, room in enumerate(ROOMS):
-            light, mode, setpoint = (int(v) for v in action[3 * i : 3 * i + 3])
-            state = self.rooms[room]
-            state["lightOn"] = bool(light)
-            target = 16.0 + 0.5 * setpoint
-            running = mode == 1 and state["indoorTempC"] < target
-            state["hvac"] = {
-                "mode": MODES[mode],
-                "targetC": target if mode else None,
-                "running": running,
-            }
-            drift = -0.3 + 0.1 * self.rng.random()  # weather noise from seed
-            state["indoorTempC"] += drift + (0.8 if running else 0.0)
-            state["occupied"] = (self.step_index + i) % 3 != 0
-            energy += (0.5 if running else 0.0) + (0.02 if light else 0.0)
-        self.step_index += 1
-        return energy
-
-    def get_house_state_v1(self) -> dict:
-        # Returns the live dict on purpose: the runner must deep-copy it.
+    def as_dict(self) -> dict[str, Any]:
         return {
-            "schemaVersion": "house-state-v1",
-            "simulation": {"step": self.step_index, "timeStepMinutes": 15},
-            "electricity": {"pricePerKwh": 0.19, "currency": "CAD"},
-            "rooms": self.rooms,
+            "policy_version": self.policy_version,
+            "scenario": self.scenario,
+            "seed": self.seed,
+            "scorecard": self.scorecard.as_dict(),
+            "asleep_known": self.asleep_known,
+            "auto_hvac_steps": self.auto_hvac_steps,
+            "stop_reason": self.stop_reason,
+            "mlflow_run_id": self.mlflow_run_id,
+            "reward_components_total": self.reward_components_total,
         }
 
-    def get_state(self) -> _State:
-        return _State({r: _Room(self.step_index % 8 < 2) for r in ROOMS})
+
+def _jsonable(value: Any) -> Any:
+    """Convert simulator and NumPy values into JSON-compatible values."""
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if is_dataclass(value) and not isinstance(value, type):
+        return _jsonable(asdict(value))
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if hasattr(value, "tolist"):
+        return _jsonable(value.tolist())
+    if hasattr(value, "item"):
+        return _jsonable(value.item())
+    if hasattr(value, "__dict__"):
+        return _jsonable(vars(value))
+    return value
 
 
-class FakeEnv:
-    def __init__(self, horizon: int = 12, fail_at: int | None = None) -> None:
-        self.simulator = FakeSimulator()
-        self.horizon = horizon
-        self.fail_at = fail_at
+def _occupancy(room: Mapping[str, Any], asleep: Optional[bool]) -> str:
+    if asleep:
+        return "sleeping"
+    if room.get("occupied"):
+        return "occupied"
+    return "unoccupied"
 
-    def reset(self, seed=None):
-        self.simulator.reset(seed)
-        return [0.0] * 4, {}
 
-    def step(self, action):
-        if self.fail_at is not None and self.simulator.step_index == self.fail_at:
-            raise RuntimeError("simulator exploded")
-        energy = self.simulator.apply(action)
-        info = {
-            "energy_kwh": energy,
-            "variable_electricity_cost_cad": energy * 0.19,
-            "interval_duration_hours": 0.25,
-            "reward_components": {"energy_cost": -energy * 0.19},
+def translate_step(
+    house_state: Mapping[str, Any],
+    info: Mapping[str, Any],
+    *,
+    asleep_by_room: Optional[Mapping[str, bool]] = None,
+) -> tuple[dict[str, Any], int]:
+    """Translate house-state-v1 + simulator info into a scorecard step.
+
+    Real interface (verified Dec 12, 2026 against main):
+    house_state = env.simulator.get_house_state_v1() with rooms as a
+    dict {room_id: {occupied, indoorTempC, lightOn,
+    hvac: {mode, targetC, running}}}, electricity.pricePerKwh.
+    info keys: interval_duration_hours, energy_kwh,
+    variable_electricity_cost_cad, reward_components.
+    Returns (record, auto_hvac_room_count).
+    """
+    rooms_in = house_state.get("rooms")
+    if not isinstance(rooms_in, Mapping) or not rooms_in:
+        raise ValueError("house_state['rooms'] missing or not a dict")
+    if "energy_kwh" not in info:
+        raise ValueError("info['energy_kwh'] missing; cannot score energy")
+    electricity = house_state.get("electricity") or {}
+    price = electricity.get("pricePerKwh")
+    if price is None:
+        raise ValueError("house_state electricity.pricePerKwh missing")
+    dt_hours = float(info.get("interval_duration_hours", 0.25))
+
+    rooms: dict[str, dict[str, Any]] = {}
+    auto_count = 0
+    for room_id, room in rooms_in.items():
+        if "indoorTempC" not in room:
+            raise ValueError(f"room {room_id!r}: indoorTempC missing")
+        hvac = room.get("hvac") or {}
+        hvac_mode = str(hvac.get("mode", "off")).lower()
+        if hvac_mode == "auto":
+            auto_count += 1
+            hvac_mode = "fan"  # placeholder, counted above; see module doc
+        if hvac_mode not in _HVAC_SCORECARD_MODES:
+            raise ValueError(f"room {room_id!r}: unknown hvac mode {hvac_mode!r}")
+        asleep = None
+        if asleep_by_room is not None:
+            asleep = bool(asleep_by_room.get(str(room_id), False))
+        rooms[str(room_id)] = {
+            "temp_c": float(room["indoorTempC"]),
+            "occupancy": _occupancy(room, asleep),
+            "light_on": bool(room.get("lightOn", False)),
+            "hvac_mode": hvac_mode,
         }
-        done = self.simulator.step_index >= self.horizon
-        return [float(self.simulator.step_index)] * 4, -energy, False, done, info
+
+    record: dict[str, Any] = {
+        "dt_hours": dt_hours,
+        "rooms": rooms,
+        "energy_kwh": float(info["energy_kwh"]),
+        "electricity_price_cad_per_kwh": float(price),
+    }
+    if "variable_electricity_cost_cad" in info:
+        record["energy_cost_cad"] = float(info["variable_electricity_cost_cad"])
+    return record, auto_count
 
 
-class CyclingBaseline:
-    """Deterministic stand-in for RuleBasedBaseline.predict."""
+def baseline_policy(baseline: Any) -> Callable[[Any, Mapping[str, Any]], Any]:
+    """Adapt RuleBasedBaseline: observation vector -> raw action."""
 
-    def __init__(self) -> None:
-        self.calls = 0
+    def act(observation: Any, house_state: Mapping[str, Any]) -> Any:
+        action, _state = baseline.predict(observation, deterministic=True)
+        return action
 
-    def predict(self, observation, deterministic=True):
-        self.calls += 1
-        heat = self.calls % 2
-        return [1, heat, 8, self.calls % 2, 1, 6], None
+    return act
 
 
-class ReplayTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.out = Path(self.tmp.name)
+def ppo_policy(agent: Any) -> Callable[[Any, Mapping[str, Any]], Any]:
+    """Adapt SmartHomeAgent: house_state -> rawAction (deterministic)."""
 
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
+    def act(observation: Any, house_state: Mapping[str, Any]) -> Any:
+        command = agent.predict(house_state, deterministic=True)
+        return command["rawAction"]
 
-    def _run(self, env=None, **kwargs):
-        return run_evaluation(
-            env or FakeEnv(),
-            baseline_policy(CyclingBaseline()),
-            policy_version="test-baseline",
+    return act
+
+
+def _house_state(env: Any) -> Mapping[str, Any]:
+    simulator = getattr(env, "simulator", None)
+    if simulator is None or not hasattr(simulator, "get_house_state_v1"):
+        raise ValueError("env.simulator.get_house_state_v1() unavailable")
+    return simulator.get_house_state_v1()
+
+
+def _asleep_by_room(env: Any) -> Optional[dict[str, bool]]:
+    simulator = getattr(env, "simulator", None)
+    if simulator is None or not hasattr(simulator, "get_state"):
+        return None
+    try:
+        state = simulator.get_state()
+        return {str(k): bool(v.asleep) for k, v in state.rooms.items()}
+    except Exception:
+        return None
+
+
+def run_evaluation(
+    env: Any,
+    policy: Callable[[Any, Mapping[str, Any]], Any],
+    *,
+    policy_version: str,
+    scenario: str,
+    seed: int = DEFAULT_SEED,
+    max_steps: int = 100,
+    asleep_provider: Optional[Callable[[], Mapping[str, bool]]] = None,
+) -> EvaluationResult:
+    """Run one policy for up to ``max_steps`` and score the trajectory.
+
+    ``env`` is a SmartHomeEnv (reset/step gymnasium-style).
+    ``asleep_provider``, if given, is called after each step and returns
+    {room_id: asleep} (e.g. from simulator.get_state()); without it,
+    sleeping rooms are scored as occupied and ``asleep_known`` is False.
+    """
+    if max_steps <= 0:
+        raise ValueError("max_steps must be positive")
+    observation, info = env.reset(seed=seed)
+    house_state = _house_state(env)
+
+    trajectory: list[dict[str, Any]] = []
+    auto_hvac_steps = 0
+    stop_reason = "max_steps"
+    reward_components_total: dict[str, float] = {}
+
+    decision_trace: list[dict[str, Any]] = []
+    for step_index in range(max_steps):
+        policy_observation = observation
+        policy_state = house_state
+        raw_action = policy(policy_observation, policy_state)
+        observation, reward, terminated, truncated, info = env.step(raw_action)
+        house_state = _house_state(env)
+        asleep_by_room = (
+            asleep_provider() if asleep_provider else _asleep_by_room(env)
+        )
+        record, auto_count = translate_step(
+            house_state, info, asleep_by_room=asleep_by_room
+        )
+        trajectory.append(record)
+        auto_hvac_steps += auto_count
+        translated = info.get("translated_command")
+        if translated is None:
+            raise ValueError(
+                "evaluation environment did not report translated_command; "
+                "cannot save a replayable decision trace"
+            )
+        requested_state = getattr(translated, "requested_state", None)
+        commands = getattr(translated, "commands", None)
+        if requested_state is None or commands is None:
+            raise ValueError(
+                "evaluation environment returned an incomplete translated_command"
+            )
+        decision_trace.append(
+            {
+                "step": step_index,
+                "observation": _jsonable(policy_observation),
+                "state": _jsonable(policy_state),
+                "decision": {
+                    "schemaVersion": "policy-decision-v1",
+                    "policyVersion": policy_version,
+                    "observationSchemaVersion": policy_state.get(
+                        "schemaVersion"
+                    ),
+                    "deterministic": True,
+                    "rawAction": _jsonable(raw_action),
+                    "requestedState": _jsonable(requested_state),
+                    "commands": _jsonable(commands),
+                },
+                "validation": {"status": "ok", "errors": []},
+                "nextState": _jsonable(house_state),
+                "outcome": {
+                    "reward": float(reward),
+                    "energyKwh": record["energy_kwh"],
+                    "energyCostCad": record.get("energy_cost_cad"),
+                    "rewardComponents": _jsonable(
+                        info.get("reward_components", {})
+                    ),
+                },
+                "transitionInfo": _jsonable(info),
+            }
+        )
+        for key, value in (info.get("reward_components") or {}).items():
+            reward_components_total[key] = (
+                reward_components_total.get(key, 0.0) + float(value)
+            )
+        if terminated:
+            stop_reason = "terminated"
+            break
+        if truncated:
+            stop_reason = "truncated"
+            break
+
+    return EvaluationResult(
+        policy_version=policy_version,
+        scenario=scenario,
+        seed=seed,
+        scorecard=compute_scorecard(trajectory),
+        trajectory=trajectory,
+        asleep_known=_asleep_by_room(env) is not None or asleep_provider is not None,
+        auto_hvac_steps=auto_hvac_steps,
+        stop_reason=stop_reason,
+        reward_components_total=reward_components_total,
+        decision_trace=decision_trace,
+    )
+
+
+def log_to_mlflow(
+    result: EvaluationResult,
+    *,
+    tracking_uri: str = DEFAULT_TRACKING_URI,
+    experiment_name: str = DEFAULT_EXPERIMENT,
+) -> str:
+    """Log one evaluation run and its scorecard and trajectory to MLflow."""
+    try:
+        import mlflow
+    except ImportError as exc:
+        raise RuntimeError(
+            "MLflow is required to log evaluation runs; install project "
+            "dependencies from Backend/RL_Agent/requirements.txt"
+        ) from exc
+
+    mlflow.set_tracking_uri(tracking_uri)
+    mlflow.set_experiment(experiment_name)
+    run_name = f"evaluation-{result.policy_version}-{result.scenario}"
+    with mlflow.start_run(run_name=run_name) as run:
+        mlflow.set_tags(
+            {
+                "runType": "evaluation",
+                "policyVersion": result.policy_version,
+                "scenario": result.scenario,
+                "seed": str(result.seed),
+                "stopReason": result.stop_reason,
+            }
+        )
+        result.mlflow_run_id = run.info.run_id
+        card = result.scorecard
+        mlflow.log_metrics(
+            {
+                "total_reward": card.total_reward,
+                "energy_kwh": card.energy_kwh,
+                "energy_cost_cad": card.energy_cost_cad,
+                "discomfort_total_c_hours": card.discomfort_total_c_hours,
+                "lighting_waste_room_hours": card.lighting_waste_room_hours,
+                "hvac_switching_starts": float(card.hvac_switching_starts),
+                "invalid_actions": float(card.invalid_actions),
+            }
+        )
+        mlflow.log_dict(result.as_dict(), "scorecard.json")
+        mlflow.log_dict(
+            {
+                "schemaVersion": "evaluation-trajectory-v1",
+                "policyVersion": result.policy_version,
+                "scenario": result.scenario,
+                "seed": result.seed,
+                "scorecard": result.scorecard.as_dict(),
+                "steps": result.decision_trace,
+            },
+            "trajectory.json",
+        )
+        return run.info.run_id
+
+
+def compare(results: Sequence[EvaluationResult]) -> dict[str, Any]:
+    """Side-by-side summary dict for baseline vs PPO (same scenario/seed)."""
+    return {
+        f"{r.policy_version}/{r.scenario}": r.scorecard.as_dict()
+        for r in results
+    }
+
+
+if __name__ == "__main__":  # pragma: no cover - manual run in repo checkout
+    # Expected run context: repo root, PYTHONPATH=Backend/RL_Agent:.
+    # PR #24 must be merged (or branch checked out) for SmartHomeAgent
+    # and reports/ppo_training.zip.
+    from pathlib import Path
+
+    from src.baseline.rule_based import RuleBasedBaseline
+    from src.env.observation_mapper import CONTINUOUS_FEATURES, ObservationMapper
+    from src.train.offline_environment import create_environment
+
+    # Identity normalization, matching create_environment()'s mapper.
+    means = {name: 0.0 for name in CONTINUOUS_FEATURES}
+    stds = {name: 1.0 for name in CONTINUOUS_FEATURES}
+
+    results = []
+    baseline_result = run_evaluation(
+        create_environment(),
+        baseline_policy(
+            RuleBasedBaseline(normalization_means=means, normalization_stds=stds)
+        ),
+        policy_version="rule-based-baseline-v1",
+        scenario="working_weekday",
+    )
+    results.append(baseline_result)
+
+    model_path = Path("Backend/RL_Agent/reports/ppo_training.zip")
+    if model_path.is_file():
+        from src.interface.agent import SmartHomeAgent
+
+        agent = SmartHomeAgent(
+            model_path,
+            ObservationMapper(normalization_means=means, normalization_stds=stds),
+        )
+        ppo_result = run_evaluation(
+            create_environment(),
+            ppo_policy(agent),
+            policy_version="ppo-training-001",
             scenario="working_weekday",
-            seed=42,
-            max_steps=50,
-            output_dir=self.out,
-            **kwargs,
         )
+        results.append(ppo_result)
+    else:
+        print(f"PPO model not found at {model_path}; baseline only.")
 
-    def test_files_written_with_every_step(self) -> None:
-        result = self._run()
-        self.assertEqual(result.status, "complete")
-        self.assertEqual(result.stop_reason, "truncated")
-        data = load_trajectory(result.trajectory_path)
-        self.assertEqual(data["schemaVersion"], TRAJECTORY_SCHEMA)
-        self.assertEqual(len(data["steps"]), 12)
-        first = data["steps"][0]
-        for key in (
-            "houseState", "rawAction", "decision", "nextHouseState",
-            "occupancy", "simulatorInfo", "scorecardRecord",
-        ):
-            self.assertIn(key, first)
-        self.assertEqual(
-            first["decision"]["requestedState"]["living"]["targetC"], 20.0
-        )
-        summary = json.loads(Path(result.summary_path).read_text())
-        self.assertEqual(summary["run_id"], result.run_id)
-        self.assertEqual(summary["steps_recorded"], 12)
-        self.assertEqual(summary["time_step_minutes"], 15.0)
-
-    def test_states_are_copies_not_live_references(self) -> None:
-        data = load_trajectory(self._run().trajectory_path)
-        temps = [
-            s["nextHouseState"]["rooms"]["living"]["indoorTempC"]
-            for s in data["steps"]
-        ]
-        self.assertGreater(len(set(temps)), 1)
-        self.assertEqual(
-            data["steps"][1]["houseState"], data["steps"][0]["nextHouseState"]
-        )
-
-    def test_saved_trajectory_replays_exactly(self) -> None:
-        result = self._run()
-        check = replay_trajectory(FakeEnv(), result.trajectory_path)
-        self.assertTrue(check["replayable"], check["mismatches"])
-        self.assertEqual(check["steps_checked"], 12)
-
-    def test_replay_detects_tampered_action(self) -> None:
-        data = load_trajectory(self._run().trajectory_path)
-        data["steps"][3]["rawAction"]["value"][1] = 2  # living mode -> cool
-        check = replay_trajectory(FakeEnv(), data)
-        self.assertFalse(check["replayable"])
-        self.assertTrue(check["mismatches"][0].startswith("step[3]"))
-
-    def test_replay_detects_different_simulator(self) -> None:
-        result = self._run()
-        data = load_trajectory(result.trajectory_path)
-        data["seed"] = 7
-        self.assertFalse(replay_trajectory(FakeEnv(), data)["replayable"])
-
-    def test_failed_run_saves_partial_trajectory(self) -> None:
-        with self.assertRaises(RuntimeError):
-            self._run(env=FakeEnv(fail_at=5), run_id="failing-run")
-        summary = json.loads((self.out / "failing-run_summary.json").read_text())
-        self.assertEqual(summary["status"], "failed")
-        self.assertIn("simulator exploded", summary["error"])
-        data = load_trajectory(self.out / "failing-run_trajectory.json")
-        self.assertEqual(len(data["steps"]), 5)
-        partial = replay_trajectory(FakeEnv(), data)
-        self.assertTrue(partial["replayable"], partial["mismatches"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+    for result in results:
+        run_id = log_to_mlflow(result)
+        print(json.dumps(result.as_dict(), indent=2))
+        print(f"mlflow_run_id={run_id}")

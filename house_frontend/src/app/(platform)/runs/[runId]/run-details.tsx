@@ -5,6 +5,7 @@ import { formatWhen } from "@/lib/format";
 import Scorecard from "@/components/runs/scorecard";
 import RunStatus from "@/components/runs/run-status";
 import TrainingProgress from "@/components/runs/training-progress";
+import EvaluationPlayer from "@/components/scene/EvaluationPlayer";
 import RunPlayer from "@/components/scene/RunPlayer";
 import PageHeader from "@/components/ui/page-header";
 import Panel from "@/components/ui/panel";
@@ -59,13 +60,26 @@ export default async function RunDetails({ params }: Props) {
 
       {run.runType === "evaluation" && run.metrics && <Scorecard metrics={run.metrics} />}
 
-      <h2 className="mb-1 mt-8 text-lg font-semibold">Watch the house</h2>
-      <p className="mb-4 text-sm text-muted">
-        This replays the demo simulator for seed {run.seed}. It uses the backend&apos;s rule-based
-        baseline policy, so it shows how the house behaves, not what this run&apos;s own policy
-        learned.
-      </p>
-      <RunPlayer seed={run.seed} scenarioId={run.scenarioId} policyVersion={run.policyVersion} />
+      {run.runType === "evaluation" ? (
+        <>
+          <h2 className="mb-1 mt-8 text-lg font-semibold">Recorded evaluation trajectory</h2>
+          <p className="mb-4 text-sm text-muted">
+            This plays back the state transitions and decisions recorded during this evaluation.
+            It does not rerun the policy.
+          </p>
+          <EvaluationPlayer runId={run.id} />
+        </>
+      ) : (
+        <>
+          <h2 className="mb-1 mt-8 text-lg font-semibold">Watch the house</h2>
+          <p className="mb-4 text-sm text-muted">
+            This replays the demo simulator for seed {run.seed}. It uses the backend&apos;s
+            rule-based baseline policy, so it shows how the house behaves, not what this
+            run&apos;s own policy learned.
+          </p>
+          <RunPlayer seed={run.seed} scenarioId={run.scenarioId} policyVersion={run.policyVersion} />
+        </>
+      )}
     </>
   );
 }

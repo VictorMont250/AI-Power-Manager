@@ -1,6 +1,10 @@
 "use client";
 
-import { selectCurrent, usePlayback } from "@/state/playback";
+import {
+  isEvaluationReplayStep,
+  selectCurrent,
+  usePlayback,
+} from "@/state/playback";
 import { CommandSchema } from "@/types/simulation";
 import type { Command, RoomId, RoomState } from "@/types/simulation";
 
@@ -37,7 +41,8 @@ export default function TracePanel() {
   const step = usePlayback(selectCurrent);
   if (!step) return <p className="text-sm text-muted">Start a run to see each decision.</p>;
 
-  const { state, decision, validation, outcome } = step;
+  const { state, decision, validation } = step;
+  const evaluation = isEvaluationReplayStep(step);
   const rejected = validation.status === "rejected";
 
   return (
@@ -58,6 +63,18 @@ export default function TracePanel() {
 
       <Section title={`The policy asked for (${decision.policyVersion})`}>
         {decision.rationale && <p className="italic text-muted">{decision.rationale}</p>}
+        {evaluation && (
+          <>
+            <p className="text-muted">
+              Observation: [{step.observation.map((value) => value.toFixed(3)).join(", ")}]
+            </p>
+            {decision.rawAction && (
+              <p className="text-muted">
+                Raw action: [{decision.rawAction.map((value) => value.toFixed(3)).join(", ")}]
+              </p>
+            )}
+          </>
+        )}
         {decision.commands.length === 0 ? (
           <p>No changes.</p>
         ) : (
@@ -84,15 +101,33 @@ export default function TracePanel() {
         })}
       </Section>
 
-      <Section title={rejected ? "Result (nothing applied, house unchanged)" : "Result"}>
-        <p>
-          {outcome.totalKwh.toFixed(2)} kWh, ${outcome.costIncrementCad.toFixed(3)} this hour
-        </p>
-        <p className="text-muted">
-          Comfort: living {outcome.comfort.living ?? "n/a (empty)"}, bedroom{" "}
-          {outcome.comfort.bedroom ?? "n/a (empty)"}
-        </p>
-      </Section>
+      {evaluation ? (
+        <Section title={rejected ? "Result (nothing applied, house unchanged)" : "Result"}>
+          <p>Reward {step.outcome.reward.toFixed(3)}</p>
+          <p className="text-muted">
+            {step.outcome.energyKwh === null
+              ? "Energy n/a"
+              : `${step.outcome.energyKwh.toFixed(3)} kWh`}
+            {", "}
+            {step.outcome.energyCostCad === null
+              ? "cost n/a"
+              : `$${step.outcome.energyCostCad.toFixed(3)} CAD`}
+          </p>
+          <p className="break-all text-xs text-muted">
+            Reward components: {JSON.stringify(step.outcome.rewardComponents)}
+          </p>
+        </Section>
+      ) : (
+        <Section title={rejected ? "Result (nothing applied, house unchanged)" : "Result"}>
+          <p>
+            {step.outcome.totalKwh.toFixed(2)} kWh, ${step.outcome.costIncrementCad.toFixed(3)} this hour
+          </p>
+          <p className="text-muted">
+            Comfort: living {step.outcome.comfort.living ?? "n/a (empty)"}, bedroom{" "}
+            {step.outcome.comfort.bedroom ?? "n/a (empty)"}
+          </p>
+        </Section>
+      )}
     </div>
   );
 }

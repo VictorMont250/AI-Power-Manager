@@ -8,6 +8,7 @@ per-item error isolation (section 4), deterministic seeded demo states
 """
 
 import unittest
+from unittest.mock import patch
 
 import mvp_api as mvp
 
@@ -245,6 +246,81 @@ class TestPoliciesAndRationale(unittest.TestCase):
         s = mvp.build_house_state("routine", 7, seed=7)
         self.assertTrue(s["simulation"]["timestamp"]
                         .startswith("2026-01-08"))
+
+
+class TestEvaluationTrajectory(unittest.TestCase):
+    def setUp(self):
+        self.run_id = "evaluation-run-001"
+        self.steps = [{"step": index} for index in range(5)]
+        self.trajectory = {
+            "schemaVersion": "evaluation-trajectory-v1",
+            "policyVersion": "ppo-test",
+            "scenario": "working_weekday",
+            "seed": 42,
+            "scorecard": {"energy_kwh": 12.5},
+            "steps": self.steps,
+        }
+        self.run = {
+            "runId": self.run_id,
+            "tags": {"runType": "evaluation"},
+        }
+
+    def test_returns_requested_trajectory_window(self):
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([self.run], "sqlite")),
+            patch.object(
+                mvp,
+                "_trajectory_from_mlflow",
+                return_value=self.trajectory,
+            ),
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id, 1, 2)
+
+        self.assertEqual(code, 200)
+        self.assertEqual(result["fromStep"], 1)
+        self.assertEqual(result["nextStep"], 3)
+        self.assertEqual(result["totalSteps"], 5)
+        self.assertFalse(result["done"])
+        self.assertEqual(result["steps"], self.steps[1:3])
+        self.assertEqual(result["policyVersion"], "ppo-test")
+
+    def test_last_window_is_marked_done(self):
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([self.run], "sqlite")),
+            patch.object(
+                mvp,
+                "_trajectory_from_mlflow",
+                return_value=self.trajectory,
+            ),
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id, 4, 24)
+
+        self.assertEqual(code, 200)
+        self.assertEqual(result["steps"], self.steps[4:])
+        self.assertTrue(result["done"])
+
+    def test_rejects_invalid_page_size(self):
+        code, result = mvp.evaluation_trajectory(self.run_id, 0, 0)
+        self.assertEqual(code, 400)
+        self.assertIn("count", result["error"])
+
+    def test_does_not_serve_training_runs_as_evaluations(self):
+        training_run = {
+            "runId": self.run_id,
+            "tags": {"runType": "training"},
+        }
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([training_run], "sqlite")),
+            patch.object(mvp, "_trajectory_from_mlflow") as read_trajectory,
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id)
+
+        self.assertEqual(code, 404)
+        self.assertIn("not an evaluation run", result["error"])
+        read_trajectory.assert_not_called()
 
 
 if __name__ == "__main__":

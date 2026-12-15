@@ -108,3 +108,23 @@ export async function fetchBackendMetrics(runId: string): Promise<RunMetrics | n
     params: json.run.params,
   });
 }
+
+export async function fetchBackendTrajectory(
+  runId: string,
+  fromStep: number,
+  count: number,
+): Promise<unknown | null> {
+  const query = new URLSearchParams({
+    runId,
+    from: String(fromStep),
+    count: String(count),
+  });
+  const { status, json } = await get<unknown>(
+    `/api/mvp/runs/trajectory?${query.toString()}`,
+  );
+  if (status === 404) return null;
+  if (status !== 200) {
+    throw new Error(`backend returned ${status} for trajectory ${runId}`);
+  }
+  return json;
+}

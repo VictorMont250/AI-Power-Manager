@@ -72,7 +72,7 @@ export type Command = z.infer<typeof CommandSchema>;
 const RequestedRoomSchema = z.object({
   lightOn: z.boolean(),
   hvacMode: HvacModeSchema,
-  targetC: z.number(),
+  targetC: z.number().nullable().optional(),
 });
 
 export const PolicyDecisionSchema = z.object({
@@ -80,6 +80,7 @@ export const PolicyDecisionSchema = z.object({
   policyVersion: z.string(),
   observationSchemaVersion: z.string(),
   deterministic: z.boolean(),
+  rawAction: z.array(z.number()).optional(),
   // The complete state the policy wants. `commands` holds only the changes.
   requestedState: z.object({
     living: RequestedRoomSchema,

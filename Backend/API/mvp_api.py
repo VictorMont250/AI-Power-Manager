@@ -780,6 +780,43 @@ def _history_via_sqlite(run_id):
         con.close()
 
 
+def _trajectory_from_mlflow(run_id):
+    """Download a run's evaluation trajectory from its MLflow artifacts."""
+    import mlflow.artifacts
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient(tracking_uri="sqlite:///" + MLFLOW_DB_PATH)
+    artifact_uri = client.get_run(run_id).info.artifact_uri
+    parsed_uri = urllib.parse.urlparse(artifact_uri)
+    if parsed_uri.scheme == "file" and parsed_uri.netloc in ("", "localhost"):
+        artifact_path = urllib.parse.unquote(parsed_uri.path)
+        if not os.path.isabs(artifact_path):
+            artifact_path = os.path.join(_REPO_ROOT, artifact_path)
+        artifact_uri = urllib.parse.urlunparse(
+            (
+                "file",
+                "",
+                urllib.parse.quote(os.path.abspath(artifact_path)),
+                "",
+                "",
+                "",
+            )
+        )
+
+    artifacts = mlflow.artifacts.list_artifacts(artifact_uri=artifact_uri)
+    if not any(os.path.basename(artifact.path) == "trajectory.json" for artifact in artifacts):
+        return None
+    trajectory_uri = urllib.parse.urljoin(
+        artifact_uri.rstrip("/") + "/",
+        "trajectory.json",
+    )
+    downloaded_path = mlflow.artifacts.download_artifacts(
+        artifact_uri=trajectory_uri
+    )
+    with open(downloaded_path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def _run_type(run):
     """A run's type from its tags: the runType tag the training and
     evaluation loggers set, or 'evaluation' for runs carrying an
@@ -856,6 +893,71 @@ def training_run_detail(run_id, max_points=None):
         history = {k: _downsample(v, max_points) for k, v in history.items()}
     return 200, {"schemaVersion": "run-v1", "source": src,
                  "run": run, "history": history}
+
+
+MAX_TRAJECTORY_BATCH = 168
+
+
+def evaluation_trajectory(run_id, from_step=0, count=24):
+    """Return one bounded window of a recorded evaluation trajectory."""
+    if isinstance(from_step, bool) or not isinstance(from_step, int) or from_step < 0:
+        return 400, {"error": "'from' must be a non-negative integer"}
+    if (
+        isinstance(count, bool)
+        or not isinstance(count, int)
+        or not 1 <= count <= MAX_TRAJECTORY_BATCH
+    ):
+        return 400, {
+            "error": "'count' must be an integer from 1 to %d"
+            % MAX_TRAJECTORY_BATCH
+        }
+
+    source = _mlflow_source()
+    if not source["available"]:
+        return 404, {"error": "no local MLflow store found", "source": source}
+    runs, _reader = _read_runs()
+    run = next((item for item in runs if item["runId"] == run_id), None)
+    if run is None:
+        return 404, {"error": "unknown run '%s'" % run_id}
+    if _run_type(run) != "evaluation":
+        return 404, {"error": "run '%s' is not an evaluation run" % run_id}
+
+    trajectory = _trajectory_from_mlflow(run_id)
+    if trajectory is None:
+        return 404, {"error": "run '%s' has no evaluation trajectory" % run_id}
+    if (
+        not isinstance(trajectory, dict)
+        or trajectory.get("schemaVersion") != "evaluation-trajectory-v1"
+        or not isinstance(trajectory.get("steps"), list)
+        or not isinstance(trajectory.get("policyVersion"), str)
+        or not isinstance(trajectory.get("scenario"), str)
+        or isinstance(trajectory.get("seed"), bool)
+        or not isinstance(trajectory.get("seed"), int)
+        or not isinstance(trajectory.get("scorecard"), dict)
+    ):
+        raise RuntimeError("evaluation trajectory artifact has an invalid shape")
+
+    steps = trajectory["steps"]
+    total_steps = len(steps)
+    next_step = min(from_step + count, total_steps)
+    return 200, {
+        "schemaVersion": trajectory["schemaVersion"],
+        "policyVersion": trajectory["policyVersion"],
+        "scenario": trajectory["scenario"],
+        "seed": trajectory["seed"],
+        "scorecard": trajectory["scorecard"],
+        "fromStep": from_step,
+        "nextStep": next_step,
+        "totalSteps": total_steps,
+        "done": next_step >= total_steps,
+        "dataNotice": (
+            "Recorded evaluation trajectory. Playback shows saved states "
+            "and decisions; it does not rerun the policy."
+        ),
+        "steps": steps[from_step:next_step],
+    }
+
+
 # --------------------------------------------------------------------------
 # HTTP surface
 # --------------------------------------------------------------------------
@@ -919,6 +1021,16 @@ class H(BaseHTTPRequestHandler):
                         run_id, int(one("maxPoints", "0")) or None)
                     return self._send(code, obj)
                 return self._send(200, training_runs(one("runtype")))
+            if u.path == "/api/mvp/runs/trajectory":
+                run_id = one("runId")
+                if not run_id:
+                    return self._send(400, {"error": "'runId' is required"})
+                code, obj = evaluation_trajectory(
+                    run_id,
+                    int(one("from", "0")),
+                    int(one("count", "24")),
+                )
+                return self._send(code, obj)
             return self._send(404, {"error": "not found", "path": u.path})
         except ValueError as e:
             return self._send(400, {"error": str(e)})

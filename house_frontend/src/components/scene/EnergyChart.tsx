@@ -1,24 +1,70 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { usePlayback } from "@/state/playback";
+import {
+  isEvaluationReplayStep,
+  usePlayback,
+  type PlaybackStep,
+} from "@/state/playback";
 import LineChart from "@/components/runs/line-chart";
 import Panel from "@/components/ui/panel";
 import type { StepResult } from "@/types/simulation";
 
-type Tab = "energy" | "cost" | "comfort";
+type Tab = "energy" | "cost" | "comfort" | "reward";
 
-const TABS: { id: Tab; label: string }[] = [
+const DEMO_TABS: { id: Tab; label: string }[] = [
   { id: "energy", label: "Energy" },
   { id: "cost", label: "Cost" },
   { id: "comfort", label: "Comfort" },
 ];
 
+const EVALUATION_TABS: { id: Tab; label: string }[] = [
+  { id: "energy", label: "Energy" },
+  { id: "cost", label: "Cost" },
+  { id: "reward", label: "Reward" },
+];
+
 const COLORS = { total: "#e8eef9", heating: "#fb923c", cooling: "#60a5fa", cost: "#2dd4bf", comfort: "#2dd4bf" };
 
-function series(tab: Tab, steps: StepResult[]) {
+function series(tab: Tab, steps: PlaybackStep[]) {
+  const evaluationSteps = steps.filter(isEvaluationReplayStep);
+  if (evaluationSteps.length > 0) {
+    const points = (
+      pick: (step: (typeof evaluationSteps)[number]) => number | null,
+    ) =>
+      evaluationSteps.flatMap((step) => {
+        const y = pick(step);
+        return y === null ? [] : [{ x: step.step, y }];
+      });
+    if (tab === "energy") {
+      return [{
+        label: "Total kWh",
+        color: COLORS.total,
+        points: points((step) => step.outcome.energyKwh),
+      }];
+    }
+    if (tab === "cost") {
+      return [{
+        label: "Cost per step (CAD)",
+        color: COLORS.cost,
+        points: points((step) => step.outcome.energyCostCad),
+      }];
+    }
+    if (tab === "reward") {
+      return [{
+        label: "Simulator reward",
+        color: "#a78bfa",
+        points: points((step) => step.outcome.reward),
+      }];
+    }
+    return [];
+  }
+
+  const demoSteps = steps.filter(
+    (step): step is StepResult => !isEvaluationReplayStep(step),
+  );
   const pts = (pick: (s: StepResult) => number | null) =>
-    steps.flatMap((s) => {
+    demoSteps.flatMap((s) => {
       const y = pick(s);
       return y === null ? [] : [{ x: s.step, y }];
     });
@@ -43,24 +89,27 @@ function series(tab: Tab, steps: StepResult[]) {
   ];
 }
 
-/** Hour-by-hour chart for the loaded steps, with a marker at the current hour. */
+/** Chart for recorded steps, with a marker at the current playback step. */
 export default function EnergyChart() {
   const steps = usePlayback((s) => s.steps);
   const cursor = usePlayback((s) => s.cursor);
   const total = usePlayback((s) => s.session?.totalSteps);
+  const evaluation = steps.length > 0 && isEvaluationReplayStep(steps[0]);
   const [tab, setTab] = useState<Tab>("energy");
-  const data = useMemo(() => series(tab, steps), [tab, steps]);
+  const availableTabs = evaluation ? EVALUATION_TABS : DEMO_TABS;
+  const activeTab = availableTabs.some((item) => item.id === tab) ? tab : "energy";
+  const data = useMemo(() => series(activeTab, steps), [activeTab, steps]);
 
-  const tabs = (
+  const tabButtons = (
     <div role="tablist" className="flex gap-1">
-      {TABS.map((t) => (
+      {availableTabs.map((t) => (
         <button
           key={t.id}
           role="tab"
-          aria-selected={tab === t.id}
+          aria-selected={activeTab === t.id}
           onClick={() => setTab(t.id)}
           className={`rounded-md px-3 py-1 text-sm transition-colors ${
-            tab === t.id ? "bg-raised text-accent" : "text-muted hover:text-ink"
+            activeTab === t.id ? "bg-raised text-accent" : "text-muted hover:text-ink"
           }`}
         >
           {t.label}
@@ -70,12 +119,12 @@ export default function EnergyChart() {
   );
 
   return (
-    <Panel title="Performance overview" aside={tabs}>
+    <Panel title="Performance overview" aside={tabButtons}>
       {steps.length === 0 ? (
         <p className="text-sm text-muted">The chart fills in as the run loads.</p>
       ) : (
         <LineChart
-          label={`${tab} per hour`}
+          label={`${activeTab} per step`}
           series={data}
           xMax={Math.max((total ?? steps.length) - 1, 1)}
           marker={steps[cursor]?.step}

@@ -26,7 +26,7 @@ export default function PlayControls() {
 
   return (
     <div className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3 text-sm">
-      <button className={ctl} aria-label="Previous hour" disabled={cursor === 0} onClick={() => seek(cursor - 1)}>
+      <button className={ctl} aria-label="Previous step" disabled={cursor === 0} onClick={() => seek(cursor - 1)}>
         <svg {...iconProps}><path d="M6 5h2v14H6zM20 5v14L9 12z" /></svg>
       </button>
       <button
@@ -40,7 +40,7 @@ export default function PlayControls() {
           <svg {...iconProps}><path d="M8 5v14l11-7z" /></svg>
         )}
       </button>
-      <button className={ctl} aria-label="Next hour" onClick={() => stepOnce()}>
+      <button className={ctl} aria-label="Next step" onClick={() => stepOnce()}>
         <svg {...iconProps}><path d="M16 5h2v14h-2zM4 5v14l11-7z" /></svg>
       </button>
 
@@ -64,7 +64,7 @@ export default function PlayControls() {
       >
         {[0.5, 1, 2, 4].map((s) => (
           <option key={s} value={s}>
-            {s} h/s
+            {s} steps/s
           </option>
         ))}
       </select>

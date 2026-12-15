@@ -16,11 +16,14 @@ Hand-computed expectations:
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from evaluation.runner import (  # noqa: E402
     baseline_policy,
+    log_to_mlflow,
     ppo_policy,
     run_evaluation,
     translate_step,
@@ -30,7 +33,15 @@ from evaluation.runner import (  # noqa: E402
 def make_house_state(living_hvac="heat", bedroom_hvac="off"):
     return {
         "schemaVersion": "house-state-v1",
+        "simulation": {
+            "step": 0,
+            "timestamp": "2026-01-15T07:00:00+00:00",
+            "timeZone": "UTC",
+            "timeStepMinutes": 15,
+            "outdoorTempC": 5.0,
+        },
         "electricity": {"pricePerKwh": 0.2, "currency": "CAD"},
+        "household": {"anyoneHome": True},
         "rooms": {
             "living": {"occupied": True, "indoorTempC": 19.0,
                        "lightOn": True,
@@ -51,6 +62,28 @@ def make_info():
         "variable_electricity_cost_cad": 0.1,
         "reward_components": {"comfort": -0.1, "light": 0.0,
                               "energy_cost": -0.02, "cycling": 0.0},
+        "translated_command": SimpleNamespace(
+            requested_state={
+                "living": {
+                    "lightOn": True,
+                    "hvacMode": "heat",
+                    "targetC": 21.0,
+                },
+                "bedroom": {
+                    "lightOn": True,
+                    "hvacMode": "off",
+                    "targetC": None,
+                },
+            },
+            commands=[
+                {
+                    "type": "set_hvac",
+                    "room": "living",
+                    "mode": "heat",
+                    "targetC": 21.0,
+                },
+            ],
+        ),
     }
 
 
@@ -156,6 +189,42 @@ def test_run_baseline_hand_computed():
     assert card.hvac_switching_starts == 1
     assert abs(card.total_reward - (-1.17)) < 1e-9
     assert abs(result.reward_components_total["comfort"] - (-0.4)) < 1e-9
+    assert len(result.decision_trace) == 4
+    first_step = result.decision_trace[0]
+    assert first_step["decision"]["rawAction"] == [1, 1, 10, 1, 0, 4]
+    assert first_step["decision"]["commands"][0]["room"] == "living"
+    assert first_step["state"]["schemaVersion"] == "house-state-v1"
+    assert first_step["nextState"]["schemaVersion"] == "house-state-v1"
+    assert first_step["outcome"]["energyKwh"] == 0.5
+
+
+def test_log_to_mlflow_saves_the_trajectory_artifact():
+    result = run_evaluation(
+        FakeEnv(), baseline_policy(FakeBaseline()),
+        policy_version="rule-based-baseline-v1",
+        scenario="working_weekday", max_steps=2,
+    )
+    run_context = MagicMock()
+    run_context.__enter__.return_value.info.run_id = "evaluation-run-id"
+    mlflow = SimpleNamespace(
+        set_tracking_uri=MagicMock(),
+        set_experiment=MagicMock(),
+        start_run=MagicMock(return_value=run_context),
+        set_tags=MagicMock(),
+        log_metrics=MagicMock(),
+        log_dict=MagicMock(),
+    )
+
+    with patch.dict(sys.modules, {"mlflow": mlflow}):
+        run_id = log_to_mlflow(result)
+
+    logged = {
+        call.args[1]: call.args[0]
+        for call in mlflow.log_dict.call_args_list
+    }
+    assert run_id == "evaluation-run-id"
+    assert logged["trajectory.json"]["schemaVersion"] == "evaluation-trajectory-v1"
+    assert len(logged["trajectory.json"]["steps"]) == 2
 
 
 def test_run_ppo_asleep_auto_read():

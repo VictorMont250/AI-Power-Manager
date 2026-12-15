@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { selectCurrent, usePlayback } from "@/state/playback";
+import {
+  isEvaluationReplayStep,
+  selectCurrent,
+  usePlayback,
+} from "@/state/playback";
 import { field } from "@/components/ui/styles";
 import Panel from "@/components/ui/panel";
 import { ROOM_IDS } from "@/types/simulation";
@@ -54,14 +58,18 @@ export default function RoomDetails() {
 
   // The house after this hour's decision, the same state the 3D view shows.
   const room = step.nextState.rooms[roomId];
-  const comfort = step.outcome.comfort[roomId];
-  const label = comfort === null ? null : comfortLabel(comfort);
+  const evaluation = isEvaluationReplayStep(step);
+  const comfort = evaluation ? undefined : step.outcome.comfort[roomId];
+  const label =
+    comfort === null || comfort === undefined ? null : comfortLabel(comfort);
   const hvac = room.hvac;
   const hvacText = (kind: "heat" | "cool") =>
     hvac.running && (hvac.mode === kind || hvac.mode === "auto") && (kind === "heat") === (room.indoorTempC <= hvac.targetC)
       ? `On, target ${hvac.targetC.toFixed(0)} °C`
       : "Off";
-  const { energy } = step.outcome;
+  const energy = evaluation ? null : step.outcome.energy;
+  const totalKwh = evaluation ? step.outcome.energyKwh : step.outcome.totalKwh;
+  const cost = evaluation ? step.outcome.energyCostCad : step.outcome.costIncrementCad;
 
   return (
     <Panel title="Room details" aside={picker}>
@@ -69,7 +77,7 @@ export default function RoomDetails() {
       <p className={`mt-1 text-sm ${label?.color ?? "text-muted"}`}>
         {label ? label.text : "Nobody here, comfort not scored"}
       </p>
-      {comfort !== null && (
+      {comfort !== null && comfort !== undefined && (
         <div className="mt-3">
           <div
             className="h-2 overflow-hidden rounded-full bg-raised"
@@ -94,18 +102,34 @@ export default function RoomDetails() {
 
       <div className="mt-5 grid grid-cols-2 gap-3 border-t border-line pt-4">
         <div>
-          <p className="text-xs text-muted">Energy this hour, whole house</p>
-          <p className="mt-0.5 text-lg font-semibold">{step.outcome.totalKwh.toFixed(2)} kWh</p>
+          <p className="text-xs text-muted">Energy this step, whole house</p>
+          <p className="mt-0.5 text-lg font-semibold">
+            {totalKwh === null ? "n/a" : `${totalKwh.toFixed(2)} kWh`}
+          </p>
         </div>
         <div>
-          <p className="text-xs text-muted">Cost this hour</p>
-          <p className="mt-0.5 text-lg font-semibold">${step.outcome.costIncrementCad.toFixed(3)}</p>
+          <p className="text-xs text-muted">Cost this step</p>
+          <p className="mt-0.5 text-lg font-semibold">
+            {cost === null ? "n/a" : `$${cost.toFixed(3)}`}
+          </p>
         </div>
       </div>
-      <p className="mt-2 text-xs text-muted">
-        Heating {energy.heatingKwh.toFixed(2)}, cooling {energy.coolingKwh.toFixed(2)}, lighting{" "}
-        {energy.lightingKwh.toFixed(2)} kWh
-      </p>
+      {energy ? (
+        <p className="mt-2 text-xs text-muted">
+          Heating {energy.heatingKwh.toFixed(2)}, cooling {energy.coolingKwh.toFixed(2)},
+          lighting {energy.lightingKwh.toFixed(2)} kWh
+        </p>
+      ) : (
+        <p className="mt-2 text-xs text-muted">
+          Per-device energy breakdown is not recorded for this evaluation.
+        </p>
+      )}
+      {evaluation && (
+        <Row
+          label="Simulator reward this step"
+          value={step.outcome.reward.toFixed(3)}
+        />
+      )}
     </Panel>
   );
 }

@@ -1,6 +1,8 @@
 import type { ZodType } from "zod";
 import { RunMetricsSchema } from "@/types/metrics";
 import type { RunMetrics } from "@/types/metrics";
+import { EvaluationTrajectoryBatchSchema } from "@/types/evaluation";
+import type { EvaluationTrajectoryBatch } from "@/types/evaluation";
 import { mockRuns } from "@/lib/mock_data";
 import type { Run } from "@/types/run";
 import {
@@ -91,6 +93,21 @@ export function getPolicies(): Promise<PolicyList> {
 
 export function getRunMetrics(runId: string): Promise<RunMetrics> {
   return request(`/runs/${encodeURIComponent(runId)}/metrics`, RunMetricsSchema);
+}
+
+export function getRunTrajectory(
+  runId: string,
+  fromStep: number,
+  count: number,
+): Promise<EvaluationTrajectoryBatch> {
+  const query = new URLSearchParams({
+    from: String(fromStep),
+    count: String(count),
+  });
+  return request(
+    `/runs/${encodeURIComponent(runId)}/trajectory?${query.toString()}`,
+    EvaluationTrajectoryBatchSchema,
+  );
 }
 
 export function getHealth(): Promise<Health> {

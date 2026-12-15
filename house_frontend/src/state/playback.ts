@@ -1,7 +1,8 @@
 "use client";
 
 import { create } from "zustand";
-import { createSession, getSteps } from "@/lib/api";
+import { createSession, getRunTrajectory, getSteps } from "@/lib/api";
+import type { EvaluationReplayStep } from "@/types/evaluation";
 import type { CreateSessionRequest, Session, StepResult } from "@/types/simulation";
 
 const BATCH_SIZE = 24; // steps requested per call
@@ -9,12 +10,22 @@ const PREFETCH_AHEAD = 12; // fetch the next batch when fewer steps than this ar
 const MAX_FRAME_SECONDS = 0.25; // ignore long gaps, for example a hidden browser tab
 
 type Status = "idle" | "loading" | "ready" | "error";
+type PlaybackSource =
+  | { kind: "session" }
+  | { kind: "evaluation"; runId: string }
+  | null;
+export type PlaybackStep = StepResult | EvaluationReplayStep;
+
+export const isEvaluationReplayStep = (
+  step: PlaybackStep,
+): step is EvaluationReplayStep => "energyKwh" in step.outcome;
 
 export type PlaybackState = {
   status: Status;
   error: string | null;
   session: Session | null;
-  steps: StepResult[]; // every step fetched so far, in order
+  source: PlaybackSource;
+  steps: PlaybackStep[]; // every step fetched so far, in order
   cursor: number; // index into `steps` of the step on screen
   playing: boolean;
   speed: number; // steps per second
@@ -23,6 +34,7 @@ export type PlaybackState = {
   acc: number; // fraction of the next step already elapsed
 
   start: (req: CreateSessionRequest) => Promise<void>;
+  startEvaluationRun: (runId: string) => Promise<void>;
   /** Back to an empty screen. Pages call this on the way in or out so one page never shows another page's run. */
   reset: () => void;
   fetchMore: () => Promise<void>;
@@ -41,6 +53,7 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
   status: "idle",
   error: null,
   session: null,
+  source: null,
   steps: [],
   cursor: 0,
   playing: false,
@@ -54,6 +67,7 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
       status: "idle",
       error: null,
       session: null,
+      source: null,
       steps: [],
       cursor: 0,
       playing: false,
@@ -67,6 +81,7 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
       status: "loading",
       error: null,
       session: null,
+      source: { kind: "session" },
       steps: [],
       cursor: 0,
       playing: false,
@@ -89,13 +104,73 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
     }
   },
 
+  startEvaluationRun: async (runId) => {
+    const source = { kind: "evaluation" as const, runId };
+    set({
+      status: "loading",
+      error: null,
+      session: null,
+      source,
+      steps: [],
+      cursor: 0,
+      playing: false,
+      done: false,
+      fetching: false,
+      acc: 0,
+    });
+    try {
+      const batch = await getRunTrajectory(runId, 0, BATCH_SIZE);
+      const currentSource = get().source;
+      if (currentSource?.kind !== "evaluation" || currentSource.runId !== runId) return;
+      if (batch.fromStep !== 0 || batch.nextStep !== batch.steps.length) {
+        throw new Error("Evaluation trajectory returned an invalid first page");
+      }
+      if (batch.steps.length === 0 || batch.totalSteps === 0) {
+        set({
+          status: "error",
+          error: "This evaluation has no recorded steps.",
+        });
+        return;
+      }
+      const session: Session = {
+        sessionId: `evaluation_${runId}`,
+        status: "completed",
+        policyVersion: batch.policyVersion,
+        scenarioId: batch.scenario,
+        seed: batch.seed,
+        totalSteps: batch.totalSteps,
+        dataNotice: batch.dataNotice,
+      };
+      set({
+        status: "ready",
+        error: null,
+        session,
+        steps: batch.steps,
+        done: batch.done,
+      });
+    } catch (e) {
+      const currentSource = get().source;
+      if (currentSource?.kind !== "evaluation" || currentSource.runId !== runId) return;
+      set({ status: "error", error: messageOf(e) });
+    }
+  },
+
   fetchMore: async () => {
-    const { session, steps, done, fetching } = get();
-    if (!session || done || fetching) return;
+    const { session, source, steps, done, fetching } = get();
+    if (!session || !source || done || fetching) return;
     set({ fetching: true });
     try {
-      const batch = await getSteps(session.sessionId, steps.length, BATCH_SIZE);
+      const batch =
+        source.kind === "evaluation"
+          ? await getRunTrajectory(source.runId, steps.length, BATCH_SIZE)
+          : await getSteps(session.sessionId, steps.length, BATCH_SIZE);
       if (get().session?.sessionId !== session.sessionId) return; // a newer session replaced this one
+      if (
+        batch.fromStep !== steps.length ||
+        batch.nextStep !== steps.length + batch.steps.length
+      ) {
+        throw new Error("Playback API returned an invalid step window");
+      }
       set((s) => ({
         steps: [...s.steps, ...batch.steps],
         done: batch.done,
@@ -165,5 +240,5 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
 }));
 
 /** The step on screen, or undefined before anything has loaded. */
-export const selectCurrent = (s: PlaybackState): StepResult | undefined =>
+export const selectCurrent = (s: PlaybackState): PlaybackStep | undefined =>
   s.steps[s.cursor];
