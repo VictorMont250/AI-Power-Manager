@@ -757,8 +757,8 @@ def _history_via_client(run_id):
     return history
 
 
-def _history_via_sqlite(run_id):
-    """{metricKey: [{step, value, timestamp}, ...]} via stdlib sqlite."""
+def _history_via_sqlite(run_id, max_points=None):
+    """Read metric history via sqlite, optionally averaging into bounded buckets."""
     import sqlite3
     con = sqlite3.connect("file:%s?mode=ro" % MLFLOW_DB_PATH, uri=True)
     try:
@@ -769,6 +769,43 @@ def _history_via_sqlite(run_id):
         if not found:
             return None
         history = {}
+        if max_points:
+            rows = con.execute(
+                """
+                WITH ordered AS (
+                    SELECT key, value, step, timestamp,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY key
+                               ORDER BY step, timestamp, value
+                           ) - 1 AS point_index,
+                           COUNT(*) OVER (PARTITION BY key) AS point_count
+                    FROM metrics
+                    WHERE run_uuid = ?
+                ), bucketed AS (
+                    SELECT key,
+                           CAST(point_index * ? / point_count AS INTEGER) AS bucket,
+                           AVG(value) AS value,
+                           MAX(step) AS step,
+                           MAX(timestamp) AS timestamp
+                    FROM ordered
+                    GROUP BY key, bucket
+                )
+                SELECT key, value, step, timestamp
+                FROM bucketed
+                ORDER BY key, bucket
+                """,
+                (run_id, max_points),
+            )
+            for row in rows:
+                history.setdefault(row["key"], []).append(
+                    {
+                        "step": row["step"],
+                        "value": row["value"],
+                        "timestamp": _iso_from_ms(row["timestamp"]),
+                    }
+                )
+            return history
+
         for r in con.execute(
                 "SELECT key, value, step, timestamp FROM metrics "
                 "WHERE run_uuid = ? ORDER BY key, step, timestamp",
@@ -821,12 +858,15 @@ def _trajectory_from_mlflow(run_id):
 def _run_type(run):
     """A run's type from its tags: the runType tag the training and
     evaluation loggers set, or 'evaluation' for runs carrying an
-    evaluation tag. None when a run carries neither."""
+    evaluation tag. Older evaluation runs are recognized by their name."""
     tags = run.get("tags") or {}
     for key in ("runType", "runtype", "run_type", "type"):
         if tags.get(key):
             return str(tags[key]).lower()
     if "evaluation" in tags:
+        return "evaluation"
+    name = run.get("name")
+    if isinstance(name, str) and name.lower().startswith("evaluation-"):
         return "evaluation"
     return None
 
@@ -884,14 +924,26 @@ def training_run_detail(run_id, max_points=None):
     run = next((r for r in runs if r["runId"] == run_id), None)
     if run is None:
         return 404, {"error": "unknown run '%s'" % run_id}
-    try:
-        history = _history_via_client(run_id)
-    except Exception:
-        history = _history_via_sqlite(run_id)
+    if max_points:
+        try:
+            history = _history_via_sqlite(run_id, max_points)
+        except Exception:
+            try:
+                history = _history_via_client(run_id)
+            except Exception:
+                history = _history_via_sqlite(run_id)
+            if history is not None:
+                history = {
+                    key: _downsample(points, max_points)
+                    for key, points in history.items()
+                }
+    else:
+        try:
+            history = _history_via_client(run_id)
+        except Exception:
+            history = _history_via_sqlite(run_id)
     if history is None:
         return 404, {"error": "unknown run '%s'" % run_id}
-    if max_points:
-        history = {k: _downsample(v, max_points) for k, v in history.items()}
     return 200, {"schemaVersion": "run-v1", "source": src,
                  "run": run, "history": history}
 
@@ -925,7 +977,13 @@ def evaluation_trajectory(run_id, from_step=0, count=24):
 
     trajectory = _trajectory_from_mlflow(run_id)
     if trajectory is None:
-        return 404, {"error": "run '%s' has no evaluation trajectory" % run_id}
+        return 404, {
+            "error": (
+                "run '%s' has no archived evaluation trajectory; "
+                "re-run the evaluation to record one"
+            )
+            % run_id
+        }
     if (
         not isinstance(trajectory, dict)
         or trajectory.get("schemaVersion") != "evaluation-trajectory-v1"

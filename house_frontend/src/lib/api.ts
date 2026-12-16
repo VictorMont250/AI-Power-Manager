@@ -49,10 +49,17 @@ async function request<T>(
   init?: RequestInit,
 ): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, init);
-  if (!response.ok) {
-    throw new Error(`Request to ${path} failed with status ${response.status}`);
-  }
   const json: unknown = await response.json();
+  if (!response.ok) {
+    const detail =
+      typeof json === "object" &&
+      json !== null &&
+      "error" in json &&
+      typeof json.error === "string"
+        ? json.error
+        : `Request to ${path} failed with status ${response.status}`;
+    throw new Error(detail);
+  }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];

@@ -21,6 +21,9 @@ type BackendRun = {
 };
 
 type BackendHistory = Record<string, { step: number; value: number; timestamp: string | null }[]>;
+type BackendTrajectoryResult =
+  | { found: true; trajectory: unknown }
+  | { found: false; error: string };
 
 const STATUS: Record<string, RunStatus> = {
   SCHEDULED: "pending",
@@ -113,7 +116,7 @@ export async function fetchBackendTrajectory(
   runId: string,
   fromStep: number,
   count: number,
-): Promise<unknown | null> {
+): Promise<BackendTrajectoryResult> {
   const query = new URLSearchParams({
     runId,
     from: String(fromStep),
@@ -122,9 +125,18 @@ export async function fetchBackendTrajectory(
   const { status, json } = await get<unknown>(
     `/api/mvp/runs/trajectory?${query.toString()}`,
   );
-  if (status === 404) return null;
+  if (status === 404) {
+    const detail =
+      typeof json === "object" &&
+      json !== null &&
+      "error" in json &&
+      typeof json.error === "string"
+        ? json.error
+        : `no evaluation trajectory for run '${runId}'`;
+    return { found: false, error: detail };
+  }
   if (status !== 200) {
     throw new Error(`backend returned ${status} for trajectory ${runId}`);
   }
-  return json;
+  return { found: true, trajectory: json };
 }

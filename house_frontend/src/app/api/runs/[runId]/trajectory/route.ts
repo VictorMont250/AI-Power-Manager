@@ -31,14 +31,14 @@ export async function GET(request: Request, { params }: Context) {
   }
 
   try {
-    const trajectory = await fetchBackendTrajectory(runId, fromStep, count);
-    if (!trajectory) {
+    const result = await fetchBackendTrajectory(runId, fromStep, count);
+    if (!result.found) {
       return NextResponse.json(
-        { error: `no evaluation trajectory for run '${runId}'` },
+        { error: result.error },
         { status: 404 },
       );
     }
-    return NextResponse.json(trajectory);
+    return NextResponse.json(result.trajectory);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json({ error: message }, { status: 502 });

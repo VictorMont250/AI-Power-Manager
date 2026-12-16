@@ -109,6 +109,7 @@ rejected with HTTP 400 and a descriptive error message.
 | `GET /api/mvp/policy-demo/policies` | Evaluation baseline and PPO policy versions, including availability |
 | `GET /api/mvp/policy-demo/scenarios` | Approved simulator occupancy profiles available for policy playback |
 | `POST /api/mvp/policy-demo/run` | Deterministically replay one selected evaluation policy in the authoritative simulator |
+| `GET /api/mvp/runs/trajectory?runId=&from=&count=` | Retrieve a saved evaluation trajectory page |
 
 Tariff plans: `standard`, `tou` (Time-of-Use pilot), `tod` (Time-of-Day).
 Scenarios: `routine`, `home`, `travel` (default `routine`).
@@ -167,10 +168,17 @@ date at 07:00; this environment uses its configured fixed weather and tariff,
 not live data. The seed is recorded and passed to the simulator.
 
 Requests are UTF-8 JSON. Invalid request fields return HTTP 400, an unsupported
-policy or scenario returns 404, an unavailable PPO model returns 503, and
-simulator/inference failures return HTTP 500. Errors use
+policy/scenario or missing run trajectory returns 404, an unavailable PPO model
+returns 503, and simulator/inference failures return HTTP 500. Older MLflow
+records without a saved trajectory must be evaluated again; the backend will
+not reconstruct a supposedly historical trace using a potentially different
+checkpoint. Errors use
 `{ "error": "<description>" }`; a failed transition is never returned as a
 successful step.
+
+The MLflow database stores run metadata, not local artifact files. The
+trajectory artifact must remain available in the MLflow artifact store as well
+as the database; a database-only archive cannot restore trajectories.
 
 ### Commands example (§3.5)
 

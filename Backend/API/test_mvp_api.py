@@ -7,7 +7,10 @@ per-item error isolation (section 4), deterministic seeded demo states
 (section 8), and command rejection without coercion (section 9.2).
 """
 
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -307,6 +310,18 @@ class TestEvaluationTrajectory(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn("count", result["error"])
 
+    def test_missing_trajectory_explains_that_the_run_must_be_repeated(self):
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([self.run], "sqlite")),
+            patch.object(mvp, "_trajectory_from_mlflow", return_value=None),
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id)
+
+        self.assertEqual(code, 404)
+        self.assertIn("no archived evaluation trajectory", result["error"])
+        self.assertIn("re-run", result["error"])
+
     def test_does_not_serve_training_runs_as_evaluations(self):
         training_run = {
             "runId": self.run_id,
@@ -322,6 +337,10 @@ class TestEvaluationTrajectory(unittest.TestCase):
         self.assertEqual(code, 404)
         self.assertIn("not an evaluation run", result["error"])
         read_trajectory.assert_not_called()
+
+    def test_legacy_evaluation_run_name_is_classified_as_evaluation(self):
+        run = {"name": "evaluation-ppo-working_weekday", "tags": {}}
+        self.assertEqual(mvp._run_type(run), "evaluation")
 
 
 class TestPolicyDemo(unittest.TestCase):
@@ -392,6 +411,46 @@ class TestPolicyDemo(unittest.TestCase):
         self.assertEqual(code, 404)
         self.assertIn("unknown policy-demo scenario", response["error"])
         registry.assert_not_called()
+
+
+class TestMetricHistory(unittest.TestCase):
+    def test_sqlite_history_downsamples_in_buckets(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "mlflow.db"
+            with sqlite3.connect(db_path) as connection:
+                connection.execute("CREATE TABLE runs (run_uuid TEXT)")
+                connection.execute(
+                    """
+                    CREATE TABLE metrics (
+                        key TEXT,
+                        value REAL,
+                        step INTEGER,
+                        timestamp INTEGER,
+                        run_uuid TEXT
+                    )
+                    """
+                )
+                connection.execute(
+                    "INSERT INTO runs (run_uuid) VALUES (?)",
+                    ("training-001",),
+                )
+                connection.executemany(
+                    "INSERT INTO metrics VALUES (?, ?, ?, ?, ?)",
+                    [
+                        ("train/value_loss", float(step), step, step * 1000, "training-001")
+                        for step in range(10)
+                    ],
+                )
+
+            with patch.object(mvp, "MLFLOW_DB_PATH", str(db_path)):
+                history = mvp._history_via_sqlite("training-001", max_points=2)
+
+        points = history["train/value_loss"]
+        self.assertEqual(len(points), 2)
+        self.assertEqual(
+            [(point["step"], point["value"]) for point in points],
+            [(4, 2.0), (9, 7.0)],
+        )
 
 
 if __name__ == "__main__":
