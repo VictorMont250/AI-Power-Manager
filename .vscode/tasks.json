@@ -3,13 +3,17 @@
   "tasks": [
     {
       "label": "Backend: dev",
-      "type": "process",
-      "command": "${workspaceFolder}/.venv/bin/python",
-      "args": ["mvp_api.py"],
+      "type": "shell",
+      "command": "& '${workspaceFolder}\\.venv\\Scripts\\python.exe' mvp_api.py",
       "options": {
         "cwd": "${workspaceFolder}/Backend/API",
+        "shell": {
+          "executable": "powershell.exe",
+          "args": ["-NoProfile", "-Command"]
+        },
         "env": {
-          "PYTHONPATH": "${workspaceFolder}"
+          "PYTHONPATH": "${workspaceFolder};${workspaceFolder}\\Backend\\RL_Agent",
+          "MVP_API_PORT": "8138"
         }
       },
       "isBackground": true,
@@ -37,7 +41,7 @@
       "options": {
         "cwd": "${workspaceFolder}/house_frontend",
         "env": {
-          "BACKEND_URL": "http://localhost:8138"
+          "BACKEND_URL": "http://127.0.0.1:8138"
         }
       },
       "isBackground": true,

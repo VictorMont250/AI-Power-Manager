@@ -1285,4 +1285,6 @@ if __name__ == "__main__":
                 flush=True,
             )
     port = int(os.environ.get("MVP_API_PORT", "8138"))
-    ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()
+    server = ThreadingHTTPServer(("0.0.0.0", port), H)
+    print("Serving on http://localhost:%d" % port, flush=True)
+    server.serve_forever()
