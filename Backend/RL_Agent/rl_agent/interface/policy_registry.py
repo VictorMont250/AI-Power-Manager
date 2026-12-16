@@ -34,14 +34,14 @@ PPO_RELEASES = (
     (
         SECOND_PPO_POLICY_VERSION,
         SECOND_MODEL_PATH,
-        "PPO Training 002 (n_envs=5)",
-        "Second PPO training release, trained with five parallel environments.",
+        "PPO Training 002",
+        "Second PPO training release, trained with a batch size of 40.",
     ),
     (
         PPO_POLICY_VERSION,
         DEFAULT_MODEL_PATH,
-        "PPO Training 003 (n_envs=5, batch_size=64)",
-        "Third PPO training release with batch_size=64.",
+        "PPO Training 003",
+        "Third PPO training release, trained with 5 parallel environments.",
     ),
 )
 
