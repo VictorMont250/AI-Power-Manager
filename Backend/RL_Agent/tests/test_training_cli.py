@@ -204,13 +204,15 @@ def test_cli_runs_only_an_explicit_approved_configuration(
     assert result == 0
     assert captured["total_timesteps"] == 3000
     assert captured["final_model"] == final_model
-    assert isinstance(captured["environment"].env, SmartHomeEnv)
+    assert captured["environment"].num_envs == 5
+    assert isinstance(captured["environment"].envs[0].env, SmartHomeEnv)
     callbacks = captured["callbacks"]
     assert len(callbacks) == 2
     assert isinstance(callbacks[0], CheckpointCallback)
     assert isinstance(callbacks[1], EpisodeMetricsCallback)
     assert _FakeMLflowRun.instances[-1].config.mlflow.run_name == "smoke-test"
     assert _FakeMLflowRun.instances[-1].params["ppo.total_timesteps"] == 3000
+    assert _FakeMLflowRun.instances[-1].params["ppo.n_envs"] == 5
     assert _FakeMLflowRun.instances[-1].params["final_model"] == (
         final_model.with_suffix(".zip")
     )
@@ -365,6 +367,7 @@ def test_config_helpers_support_explicit_timestep_and_mlflow_params() -> None:
     )
 
     assert updated.total_timesteps == 3000
+    assert updated.mlflow_params()["ppo.n_envs"] == 5
     assert updated.mlflow.run_name == "smoke-test"
     assert updated.mlflow_params()["ppo.total_timesteps"] == 3000
 

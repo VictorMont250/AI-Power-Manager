@@ -8,7 +8,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.env_util import make_vec_env
 
 from rl_agent.train.mlflow_tracking import MLflowRun
 from rl_agent.train.pipeline import PPOTrainingPipeline
@@ -121,24 +121,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         module_name,
         attribute_name,
     )
-    environment = Monitor(environment_factory())
-
-    pipeline = PPOTrainingPipeline(environment, config)
-    with MLflowRun(config) as run:
-        run.log_params(config.mlflow_params())
-        callbacks = pipeline.build_callbacks(metrics_logger=run)
-        trained_model = pipeline.train(callbacks=callbacks)
-        reached_timestep_target = (
-            config.total_timesteps is not None
-            and trained_model.num_timesteps >= config.total_timesteps
-        )
-        saved_path = pipeline.save_model(args.final_model)
-        run.log_artifact(saved_path)
-        checkpoint_directory = Path(config.checkpoint.save_path)
-        if checkpoint_directory.is_dir():
-            run.log_artifacts(checkpoint_directory)
-        if reached_timestep_target:
-            run.log_stop_reason("max_steps_reached")
+    environment = make_vec_env(
+        environment_factory,
+        n_envs=config.n_envs,
+        seed=config.seed,
+    )
+    try:
+        pipeline = PPOTrainingPipeline(environment, config)
+        with MLflowRun(config) as run:
+            run.log_params(config.mlflow_params())
+            callbacks = pipeline.build_callbacks(metrics_logger=run)
+            trained_model = pipeline.train(callbacks=callbacks)
+            reached_timestep_target = (
+                config.total_timesteps is not None
+                and trained_model.num_timesteps >= config.total_timesteps
+            )
+            saved_path = pipeline.save_model(args.final_model)
+            run.log_artifact(saved_path)
+            checkpoint_directory = Path(config.checkpoint.save_path)
+            if checkpoint_directory.is_dir():
+                run.log_artifacts(checkpoint_directory)
+            if reached_timestep_target:
+                run.log_stop_reason("max_steps_reached")
+    finally:
+        environment.close()
 
     print(f"Saved PPO model to {saved_path}")
     return 0

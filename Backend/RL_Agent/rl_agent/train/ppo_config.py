@@ -41,6 +41,7 @@ class PPOConfig:
     learning_rate: float
     n_steps: int
     batch_size: int
+    n_envs: int
     n_epochs: int
     gamma: float
     gae_lambda: float
@@ -87,6 +88,7 @@ class PPOConfig:
             "ppo.learning_rate": self.learning_rate,
             "ppo.n_steps": self.n_steps,
             "ppo.batch_size": self.batch_size,
+            "ppo.n_envs": self.n_envs,
             "ppo.n_epochs": self.n_epochs,
             "ppo.gamma": self.gamma,
             "ppo.gae_lambda": self.gae_lambda,
@@ -296,6 +298,7 @@ def PPOConfig_from_mapping(data: Mapping[str, Any]) -> PPOConfig:
         learning_rate=learning_rate,
         n_steps=_positive_int(ppo.get("n_steps"), "ppo.n_steps"),
         batch_size=_positive_int(ppo.get("batch_size"), "ppo.batch_size"),
+        n_envs=_positive_int(ppo.get("n_envs"), "ppo.n_envs"),
         n_epochs=_positive_int(ppo.get("n_epochs"), "ppo.n_epochs"),
         gamma=gamma,
         gae_lambda=gae_lambda,

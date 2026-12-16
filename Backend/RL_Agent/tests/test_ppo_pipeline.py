@@ -101,6 +101,7 @@ def test_load_default_ppo_config() -> None:
     config = load_ppo_config()
 
     assert config.action_nvec == (2, 4, 25, 2, 4, 25)
+    assert config.n_envs == 5
     assert config.total_timesteps is None
     assert config.training_gate.allow_training is False
     assert config.checkpoint.save_frequency == 2048
@@ -119,6 +120,7 @@ def test_ppo_config_rejects_wrong_action_nvec() -> None:
     (
         ("n_steps", 0),
         ("batch_size", -1),
+        ("n_envs", 0),
         ("n_epochs", 0),
         ("gamma", 1.5),
         ("clip_range", -0.1),

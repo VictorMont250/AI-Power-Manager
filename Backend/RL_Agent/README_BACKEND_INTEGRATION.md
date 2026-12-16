@@ -407,6 +407,10 @@ Expected model:
 `Backend/RL_Agent/reports/ppo_training_002.zip`
 
 Configuration values, including the training timestep count and approval gates, are controlled by the corresponding YAML file.
+The CLI applies `ppo.n_envs` when creating the vectorized training environment
+and logs it as the `ppo.n_envs` MLflow parameter. The frontend displays that
+parameter with the other settings for newly logged runs; existing MLflow runs
+are not retroactively changed.
 
 The `public_command_contract_approved` setting concerns the public Backend command contract. It is separate from the offline simulator training workflow.
 
