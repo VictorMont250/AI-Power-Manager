@@ -13,7 +13,7 @@ from rl_agent.interface.agent import SmartHomeAgent
 
 BASELINE_POLICY_VERSION = "rule-based-baseline-v1"
 PREVIOUS_PPO_POLICY_VERSION = "ppo-training-001"
-PPO_POLICY_VERSION = "ppo-training-002"
+PPO_POLICY_VERSION = "ppo-training-003"
 PREVIOUS_MODEL_PATH = (
     Path(__file__).resolve().parents[2] / "reports" / "ppo_training.zip"
 )
