@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { Material, Mesh } from "three";
+import type { Material, Mesh, Texture } from "three";
 
 type Props = {
   /** Path to the animated model in /public. */
   src?: string;
-  /** Body colour; the model has no texture of its own. */
+  /** Skin texture in /public, e.g. "/models/textures/cyborg-feminine.png".
+   *  The model has no texture of its own; without this it uses `color`. */
+  skin?: string;
+  /** Solid body colour, used only when no skin is given. */
   color?: string;
   /** Wave again when the pointer enters the character. */
   waveOnHover?: boolean;
@@ -21,6 +24,7 @@ type Props = {
  */
 export default function WavingCharacter({
   src = "/models/character/animations/wave.glb",
+  skin,
   color = "#f2a33a",
   waveOnHover = true,
   className = "",
@@ -59,10 +63,22 @@ export default function WavingCharacter({
         return;
       }
       const model = gltf.scene;
+      let map: Texture | null = null;
+      if (skin) {
+        map = await new THREE.TextureLoader().loadAsync(skin);
+        map.flipY = false; // glTF UVs start at the top-left, three's default is bottom-left
+        map.colorSpace = THREE.SRGBColorSpace; // the PNG holds display colours
+        if (disposed) {
+          map.dispose();
+          renderer.dispose();
+          renderer.domElement.remove();
+          return;
+        }
+      }
       const material = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(color),
+        map,
+        color: map ? 0xffffff : new THREE.Color(color),
         roughness: 0.75,
-        flatShading: true,
       });
       model.traverse((obj) => {
         const mesh = obj as Mesh;
@@ -153,6 +169,7 @@ export default function WavingCharacter({
           if (mesh.isMesh) mesh.geometry.dispose();
         });
         material.dispose();
+        map?.dispose();
         renderer.dispose();
         renderer.domElement.remove();
       };
@@ -165,7 +182,7 @@ export default function WavingCharacter({
       disposed = true;
       cleanup();
     };
-  }, [src, color, waveOnHover]);
+  }, [src, skin, color, waveOnHover]);
 
   return (
     <div

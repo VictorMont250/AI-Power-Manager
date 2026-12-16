@@ -33,17 +33,18 @@ async function Runs() {
         </Panel>
 
         <Panel title="Live simulator">
-          <div className="flex items-center gap-4">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm text-muted">
-                Watch the house hour by hour: lights, heating, who is home, and what the policy decided.
-              </p>
-              <Link href="/demo" className={`${btnPrimary} mt-4 inline-block`}>
-                Open the simulator
-              </Link>
-            </div>
-            <WavingCharacter className="h-36 w-28 shrink-0 sm:h-44 sm:w-32" />
+          <div className="relative min-h-28 pr-28">
+            <p className="text-sm text-muted">
+              Watch the house hour by hour: lights, heating, who is home, and what the policy decided.
+            </p>
+            <WavingCharacter
+              skin="/models/character/cyborg-feminine.png"
+              className="absolute bottom-0 right-0 h-40 w-28"
+            />
           </div>
+          <Link href="/demo" className={`${btnPrimary} mt-3 block w-full text-center`}>
+            Open the simulator
+          </Link>
         </Panel>
       </div>
     </>
