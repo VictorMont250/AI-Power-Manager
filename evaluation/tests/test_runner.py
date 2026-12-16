@@ -19,8 +19,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(
+    0,
+    str(Path(__file__).resolve().parents[2] / "Backend" / "RL_Agent"),
+)
+
+import evaluation.runner as runner  # noqa: E402
 from evaluation.runner import (  # noqa: E402
     baseline_policy,
     log_to_mlflow,
@@ -28,6 +35,8 @@ from evaluation.runner import (  # noqa: E402
     run_evaluation,
     translate_step,
 )
+from rl_agent.interface import policy_registry  # noqa: E402
+from rl_agent.train import offline_environment  # noqa: E402
 
 
 def make_house_state(living_hvac="heat", bedroom_hvac="off"):
@@ -236,6 +245,92 @@ def test_run_ppo_asleep_auto_read():
     assert result.asleep_known is True
     assert abs(result.scorecard.discomfort_above_c_hours - 1.0) < 1e-9
     assert abs(result.scorecard.discomfort_below_c_hours - 1.0) < 1e-9
+
+
+@pytest.mark.parametrize(
+    ("available_versions", "expected_versions", "unavailable_versions"),
+    [
+        (
+            (),
+            (policy_registry.BASELINE_POLICY_VERSION,),
+            (
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
+        ),
+        (
+            (policy_registry.PREVIOUS_PPO_POLICY_VERSION,),
+            (
+                policy_registry.BASELINE_POLICY_VERSION,
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+            ),
+            (policy_registry.PPO_POLICY_VERSION,),
+        ),
+        (
+            (
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
+            (
+                policy_registry.BASELINE_POLICY_VERSION,
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
+            (),
+        ),
+    ],
+)
+def test_main_evaluates_baseline_and_available_ppo_releases(
+    monkeypatch,
+    capsys,
+    available_versions,
+    expected_versions,
+    unavailable_versions,
+):
+    registry = SimpleNamespace(
+        agents={version: object() for version in available_versions},
+        ppo_errors={
+            version: f"checkpoint missing for {version}"
+            for version in unavailable_versions
+        },
+        policy=lambda version: version,
+    )
+    monkeypatch.setattr(
+        policy_registry,
+        "EvaluationPolicyRegistry",
+        lambda _model_path: registry,
+    )
+    monkeypatch.setattr(
+        offline_environment,
+        "create_environment",
+        lambda: object(),
+    )
+    run_evaluation_mock = MagicMock(
+        return_value=SimpleNamespace(as_dict=lambda: {}),
+    )
+    monkeypatch.setattr(
+        runner,
+        "run_evaluation",
+        run_evaluation_mock,
+    )
+    log_to_mlflow_mock = MagicMock(return_value="evaluation-run-id")
+    monkeypatch.setattr(runner, "log_to_mlflow", log_to_mlflow_mock)
+
+    runner.main()
+
+    evaluated_versions = tuple(
+        call.kwargs["policy_version"]
+        for call in run_evaluation_mock.call_args_list
+    )
+    assert evaluated_versions == expected_versions
+    assert all(
+        call.kwargs["scenario"] == "working_weekday"
+        for call in run_evaluation_mock.call_args_list
+    )
+    output = capsys.readouterr().out
+    for version in unavailable_versions:
+        assert f"{version}: checkpoint missing for {version}; skipped." in output
+    assert log_to_mlflow_mock.call_count == len(expected_versions)
 
 
 if __name__ == "__main__":

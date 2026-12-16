@@ -390,18 +390,18 @@ def log_to_mlflow(
 
 
 def compare(results: Sequence[EvaluationResult]) -> dict[str, Any]:
-    """Side-by-side summary dict for baseline vs PPO (same scenario/seed)."""
+    """Side-by-side summary for the baseline and PPO releases."""
     return {
         f"{r.policy_version}/{r.scenario}": r.scorecard.as_dict()
         for r in results
     }
 
 
-if __name__ == "__main__":  # pragma: no cover - manual run in repo checkout
+def main() -> None:
     from rl_agent.interface.policy_registry import (
         BASELINE_POLICY_VERSION,
         DEFAULT_MODEL_PATH,
-        PPO_POLICY_VERSION,
+        PPO_RELEASES,
         EvaluationPolicyRegistry,
     )
     from rl_agent.train.offline_environment import create_environment
@@ -416,18 +416,28 @@ if __name__ == "__main__":  # pragma: no cover - manual run in repo checkout
     )
     results.append(baseline_result)
 
-    if registry.agent is not None:
-        ppo_result = run_evaluation(
-            create_environment(),
-            registry.policy(PPO_POLICY_VERSION),
-            policy_version=PPO_POLICY_VERSION,
-            scenario="working_weekday",
+    for policy_version, *_ in PPO_RELEASES:
+        if policy_version not in registry.agents:
+            ppo_error = registry.ppo_errors.get(
+                policy_version,
+                "PPO policy is unavailable",
+            )
+            print(f"{policy_version}: {ppo_error}; skipped.")
+            continue
+        results.append(
+            run_evaluation(
+                create_environment(),
+                registry.policy(policy_version),
+                policy_version=policy_version,
+                scenario="working_weekday",
+            )
         )
-        results.append(ppo_result)
-    else:
-        print(f"{registry.ppo_error}; baseline only.")
 
     for result in results:
         run_id = log_to_mlflow(result)
         print(json.dumps(result.as_dict(), indent=2))
         print(f"mlflow_run_id={run_id}")
+
+
+if __name__ == "__main__":  # pragma: no cover - manual run in repo checkout
+    main()
