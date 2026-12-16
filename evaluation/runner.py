@@ -4,7 +4,9 @@ Runs one policy through the simulator environment, records a trajectory
 in scorecard-v1 input format, computes the scorecard, and logs the run
 to the shared local MLflow database.
 
-The policy registry shared with the backend demo provides both policies.
+The policy registry shared with the backend demo provides all policies.
+When run as a module, the CLI evaluates the rule baseline and every available
+versioned PPO release using the same scenario and seed.
 Each run gets an environment configured with the selected approved profile,
 initial timestamp, and the settings in the training environment config.
 

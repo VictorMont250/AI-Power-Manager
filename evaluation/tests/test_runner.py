@@ -339,4 +339,4 @@ if __name__ == "__main__":
     test_translate_step_missing_energy_raises()
     test_run_baseline_hand_computed()
     test_run_ppo_asleep_auto_read()
-    print("all 5 runner tests passed")
+    print("five runner smoke checks passed")
