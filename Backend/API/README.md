@@ -119,7 +119,8 @@ Scenarios: `routine`, `home`, `travel` (default `routine`).
 The policy demo is a separate, versioned contract from the legacy `/api/v1/*`
 data simulator and the original `/api/mvp/demo/run`. It runs the evaluation
 baseline (`rule-based-baseline-v1`) or the configured PPO checkpoint
-(`ppo-training-002`, trained with `n_envs=5`) through the same
+(`ppo-training-001` or `ppo-training-002`, trained with one or five
+environments respectively) through the same
 `Backend.simulator` environment used by evaluation. The PPO model is loaded
 once when the backend starts. A missing or
 unloadable checkpoint is reported as unavailable; it never silently falls back

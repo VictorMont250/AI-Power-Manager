@@ -72,6 +72,15 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+    if (policyVersion !== "rule-baseline-mvp-001") {
+      return NextResponse.json(
+        {
+          error:
+            "Trained policy playback requires BACKEND_URL and an available backend checkpoint.",
+        },
+        { status: 503 },
+      );
+    }
     // The mock has one fixed calendar, so startDate is ignored here.
     sessionId = mockSessionId(seed, scenarioId);
     totalSteps = MOCK_TOTAL_STEPS;

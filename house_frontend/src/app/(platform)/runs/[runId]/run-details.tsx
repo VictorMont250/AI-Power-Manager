@@ -73,9 +73,9 @@ export default async function RunDetails({ params }: Props) {
         <>
           <h2 className="mb-1 mt-8 text-lg font-semibold">Watch the house</h2>
           <p className="mb-4 text-sm text-muted">
-            This replays the demo simulator for seed {run.seed}. It uses the backend&apos;s
-            rule-based baseline policy, so it shows how the house behaves, not what this
-            run&apos;s own policy learned.
+            This reruns the backend policy identified by this training run for seed {run.seed}.
+            It requires the run&apos;s policy version and matching checkpoint to be available in
+            the backend.
           </p>
           <RunPlayer seed={run.seed} scenarioId={run.scenarioId} policyVersion={run.policyVersion} />
         </>

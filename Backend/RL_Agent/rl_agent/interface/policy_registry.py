@@ -12,9 +12,27 @@ from rl_agent.env.observation_mapper import (
 from rl_agent.interface.agent import SmartHomeAgent
 
 BASELINE_POLICY_VERSION = "rule-based-baseline-v1"
+PREVIOUS_PPO_POLICY_VERSION = "ppo-training-001"
 PPO_POLICY_VERSION = "ppo-training-002"
+PREVIOUS_MODEL_PATH = (
+    Path(__file__).resolve().parents[2] / "reports" / "ppo_training.zip"
+)
 DEFAULT_MODEL_PATH = (
     Path(__file__).resolve().parents[2] / "reports" / "ppo_training_002.zip"
+)
+PPO_RELEASES = (
+    (
+        PREVIOUS_PPO_POLICY_VERSION,
+        PREVIOUS_MODEL_PATH,
+        "PPO Training 001 (n_envs=1)",
+        "Original PPO checkpoint trained with one environment.",
+    ),
+    (
+        PPO_POLICY_VERSION,
+        DEFAULT_MODEL_PATH,
+        "PPO Training 002 (n_envs=5)",
+        "Second PPO training release, trained with five parallel environments.",
+    ),
 )
 
 
@@ -23,7 +41,7 @@ class PolicyUnavailableError(RuntimeError):
 
 
 class EvaluationPolicyRegistry:
-    """Load and retain the same baseline/PPO policies used by evaluation."""
+    """Load and retain the baseline and versioned PPO policies."""
 
     def __init__(self, model_path: str | Path = DEFAULT_MODEL_PATH) -> None:
         self.model_path = Path(model_path)
@@ -36,33 +54,26 @@ class EvaluationPolicyRegistry:
             normalization_means=means,
             normalization_stds=stds,
         )
-        self.agent: SmartHomeAgent | None = None
-        self.ppo_error: str | None = None
-        if not self.model_path.is_file():
-            self.ppo_error = f"PPO model not found: {self.model_path}"
-        else:
+        self.model_paths = {
+            version: self.model_path if version == PPO_POLICY_VERSION else path
+            for version, path, _label, _description in PPO_RELEASES
+        }
+        self.agents: dict[str, SmartHomeAgent] = {}
+        self.ppo_errors: dict[str, str] = {}
+        for version, path in self.model_paths.items():
+            if not path.is_file():
+                self.ppo_errors[version] = f"PPO model not found: {path}"
+                continue
             try:
-                self.agent = SmartHomeAgent(
-                    self.model_path,
+                self.agents[version] = SmartHomeAgent(
+                    path,
                     self.observation_mapper,
                 )
             except Exception as exc:
-                self.ppo_error = f"{type(exc).__name__}: {exc}"
+                self.ppo_errors[version] = f"{type(exc).__name__}: {exc}"
 
     def policies(self) -> list[dict[str, Any]]:
-        ppo: dict[str, Any] = {
-            "policyVersion": PPO_POLICY_VERSION,
-            "label": "PPO Training 002 (n_envs=5)",
-            "description": (
-                "Second PPO training release, trained with five parallel "
-                "environments and evaluated by evaluation/runner.py "
-                f"({self.model_path.name})."
-            ),
-            "available": self.agent is not None,
-        }
-        if self.ppo_error:
-            ppo["unavailableReason"] = self.ppo_error
-        return [
+        policies = [
             {
                 "policyVersion": BASELINE_POLICY_VERSION,
                 "label": "Rule-based evaluation baseline",
@@ -71,9 +82,22 @@ class EvaluationPolicyRegistry:
                     "evaluation comparison."
                 ),
                 "available": True,
-            },
-            ppo,
+            }
         ]
+        for version, _path, label, description in PPO_RELEASES:
+            policy: dict[str, Any] = {
+                "policyVersion": version,
+                "label": label,
+                "description": (
+                    f"{description} Checkpoint: "
+                    f"{self.model_paths[version].name}."
+                ),
+                "available": version in self.agents,
+            }
+            if version in self.ppo_errors:
+                policy["unavailableReason"] = self.ppo_errors[version]
+            policies.append(policy)
+        return policies
 
     def policy(
         self,
@@ -93,12 +117,15 @@ class EvaluationPolicyRegistry:
 
             return baseline_policy
 
-        if policy_version == PPO_POLICY_VERSION:
-            if self.agent is None:
+        if policy_version in self.model_paths:
+            agent = self.agents.get(policy_version)
+            if agent is None:
                 raise PolicyUnavailableError(
-                    self.ppo_error or "PPO policy is unavailable"
+                    self.ppo_errors.get(
+                        policy_version,
+                        "PPO policy is unavailable",
+                    )
                 )
-            agent = self.agent
 
             def ppo_policy(
                 observation: Any,
