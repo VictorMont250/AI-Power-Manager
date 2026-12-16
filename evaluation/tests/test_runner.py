@@ -233,6 +233,14 @@ def test_log_to_mlflow_saves_the_trajectory_artifact():
     assert run_id == "evaluation-run-id"
     assert logged["trajectory.json"]["schemaVersion"] == "evaluation-trajectory-v1"
     assert len(logged["trajectory.json"]["steps"]) == 2
+    mlflow.set_tags.assert_called_once()
+    assert mlflow.set_tags.call_args.args[0]["trajectorySteps"] == "2"
+    trajectory_metrics = [
+        call
+        for call in mlflow.log_metrics.call_args_list
+        if "traj_energy_kwh" in call.args[0]
+    ]
+    assert [call.kwargs["step"] for call in trajectory_metrics] == [0, 1]
 
 
 def test_run_ppo_asleep_auto_read():
@@ -255,6 +263,7 @@ def test_run_ppo_asleep_auto_read():
             (policy_registry.BASELINE_POLICY_VERSION,),
             (
                 policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.SECOND_PPO_POLICY_VERSION,
                 policy_registry.PPO_POLICY_VERSION,
             ),
         ),
@@ -264,16 +273,21 @@ def test_run_ppo_asleep_auto_read():
                 policy_registry.BASELINE_POLICY_VERSION,
                 policy_registry.PREVIOUS_PPO_POLICY_VERSION,
             ),
-            (policy_registry.PPO_POLICY_VERSION,),
+            (
+                policy_registry.SECOND_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
         ),
         (
             (
                 policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.SECOND_PPO_POLICY_VERSION,
                 policy_registry.PPO_POLICY_VERSION,
             ),
             (
                 policy_registry.BASELINE_POLICY_VERSION,
                 policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.SECOND_PPO_POLICY_VERSION,
                 policy_registry.PPO_POLICY_VERSION,
             ),
             (),
@@ -339,4 +353,5 @@ if __name__ == "__main__":
     test_translate_step_missing_energy_raises()
     test_run_baseline_hand_computed()
     test_run_ppo_asleep_auto_read()
-    print("five runner smoke checks passed")
+    test_log_to_mlflow_saves_the_trajectory_artifact()
+    print("six runner smoke checks passed")

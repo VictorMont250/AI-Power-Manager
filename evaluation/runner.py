@@ -49,7 +49,7 @@ Known gaps (documented, never hidden):
 MLflow: same local DB the backend reads in PR #25
 (Backend/RL_Agent/reports/mlflow.db, run from repo root), tags
 runType=evaluation (PR #25 filter checks runType first),
-policyVersion, scenario; scorecard metrics logged unfiltered.
+policyVersion, scenario; scorecard metrics logged unfiltered. Trajectory is logged as per-step traj_* metrics (energy, price, per-room temp/light/HVAC) plus a trajectory.json artifact, so the API metric-history reader and demo replay can use it.
 """
 
 from __future__ import annotations
@@ -176,6 +176,9 @@ def translate_step(
             "occupancy": _occupancy(room, asleep),
             "light_on": bool(room.get("lightOn", False)),
             "hvac_mode": hvac_mode,
+            "target_c": (float(hvac["targetC"])
+                         if hvac.get("targetC") is not None else None),
+            "hvac_running": bool(hvac.get("running", False)),
         }
 
     record: dict[str, Any] = {
@@ -267,6 +270,11 @@ def run_evaluation(
         record, auto_count = translate_step(
             house_state, info, asleep_by_room=asleep_by_room
         )
+        record["step"] = step_index
+        try:
+            record["raw_action"] = [int(v) for v in raw_action]
+        except Exception:
+            record["raw_action"] = str(raw_action)
         trajectory.append(record)
         auto_hvac_steps += auto_count
         translated = info.get("translated_command")
@@ -361,6 +369,7 @@ def log_to_mlflow(
                 "scenario": result.scenario,
                 "seed": str(result.seed),
                 "stopReason": result.stop_reason,
+                "trajectorySteps": str(len(result.trajectory)),
             }
         )
         result.mlflow_run_id = run.info.run_id
@@ -376,18 +385,45 @@ def log_to_mlflow(
                 "invalid_actions": float(card.invalid_actions),
             }
         )
-        mlflow.log_dict(result.as_dict(), "scorecard.json")
-        mlflow.log_dict(
-            {
-                "schemaVersion": "evaluation-trajectory-v1",
-                "policyVersion": result.policy_version,
-                "scenario": result.scenario,
-                "seed": result.seed,
-                "scorecard": result.scorecard.as_dict(),
-                "steps": result.decision_trace,
-            },
-            "trajectory.json",
-        )
+        for step, record in enumerate(result.trajectory):
+            metrics = {
+                "traj_energy_kwh": float(record["energy_kwh"]),
+                "traj_price_cad_per_kwh": float(
+                    record["electricity_price_cad_per_kwh"]
+                ),
+            }
+            if "energy_cost_cad" in record:
+                metrics["traj_energy_cost_cad"] = float(
+                    record["energy_cost_cad"]
+                )
+            for room_id, room in record["rooms"].items():
+                metrics[f"traj_{room_id}_temp_c"] = float(room["temp_c"])
+                metrics[f"traj_{room_id}_light_on"] = (
+                    1.0 if room["light_on"] else 0.0
+                )
+                metrics[f"traj_{room_id}_hvac_running"] = (
+                    1.0 if room["hvac_running"] else 0.0
+                )
+            mlflow.log_metrics(metrics, step=step)
+        try:
+            mlflow.log_dict(result.as_dict(), "scorecard.json")
+        except Exception as exc:  # artifact path may point at another machine
+            print(f"scorecard artifact not logged: {exc}")
+        try:
+            mlflow.log_dict(
+                {
+                    "schemaVersion": "evaluation-trajectory-v1",
+                    "policyVersion": result.policy_version,
+                    "scenario": result.scenario,
+                    "seed": result.seed,
+                    "scorecard": result.scorecard.as_dict(),
+                    "steps": result.decision_trace,
+                },
+                "trajectory.json",
+            )
+        except Exception as exc:  # artifact path may point at another machine
+            print(f"trajectory artifact not logged: {exc}")
+        result.mlflow_run_id = run.info.run_id
         return run.info.run_id
 
 
