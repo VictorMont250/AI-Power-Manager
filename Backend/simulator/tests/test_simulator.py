@@ -264,7 +264,6 @@ def test_step_applies_decoded_action_and_records_measurements() -> None:
             "bedroom": {
                 "lightOn": False,
                 "hvacMode": "off",
-                "targetC": None,
             },
         },
         commands=[
@@ -369,8 +368,41 @@ def test_step_rejects_duplicate_public_control_atomically() -> None:
                 {"type": "set_light", "room": "living", "on": False},
             ]
         )
+    assert simulator.get_state() == before_state
+
+
+@pytest.mark.parametrize(
+    "command",
+    (
+        {"type": "set_hvac", "room": "living", "mode": "heat"},
+        {"type": "set_hvac", "room": "living", "mode": "off", "targetC": 20.0},
+        {"type": "set_hvac", "room": "living", "mode": "heat", "targetC": 20.25},
+        {"type": "set_hvac", "room": "living", "mode": "heat", "targetC": 15.5},
+        {"type": "set_hvac", "room": "living", "mode": "heat", "targetC": 28.5},
+    ),
+)
+def test_step_rejects_invalid_public_hvac_target_atomically(
+    command: dict[str, object],
+) -> None:
+    simulator = _simulator()
+    simulator.reset(seed=6)
+    before_state = simulator.get_state()
+
+    with pytest.raises(ValueError, match="targetC"):
+        simulator.step([command])
 
     assert simulator.get_state() == before_state
+
+
+def test_step_accepts_off_without_target() -> None:
+    simulator = _simulator()
+    simulator.reset(seed=7)
+
+    next_state, *_ = simulator.step(
+        [{"type": "set_hvac", "room": "living", "mode": "off"}]
+    )
+
+    assert next_state["rooms"]["living"]["hvac"]["mode"] == "off"
 
 
 def test_step_rejects_malformed_structural_command() -> None:

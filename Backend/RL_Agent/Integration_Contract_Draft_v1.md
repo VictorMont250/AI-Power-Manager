@@ -9,11 +9,11 @@ the SmartHome application.
 
 > **Decision status:** MVP §4 approves the RL-internal
 > `action-space-v1` as `MultiDiscrete([2, 4, 25, 2, 4, 25])`, with
-> 16–28 °C setpoints in 0.5 °C increments. This draft's public-command
-> examples and proposed 1 °C increment are not approvals of the public
-> command contract. HVAC target requiredness, off-mode serialization,
-> changed-only/no-op semantics, and duplicate/conflicting-command handling
-> still require Backend and Simulator/environment confirmation.
+> 16–28 °C setpoints in 0.5 °C increments. The public HVAC target rules have
+> since been approved in MVP §4: active modes require a target on that grid,
+> and `off` omits it. This draft's 1 °C increment and target-bearing `off`
+> examples are superseded. Other command-update and duplicate/conflict
+> semantics remain open.
 
 ## 1. Agent responsibility
 
@@ -189,20 +189,16 @@ and requested setting.
   `type`      String   Draft value: `set_hvac`
   `room`      String   Draft values: `living` or `bedroom`
   `mode`      String   Draft values: `off`, `heat`, `cool`, or `auto`
-  `targetC`   Number   Proposed target in °C; requiredness by mode is OPEN
+  `targetC`   Number   Active mode: required 16–28 °C in 0.5 °C increments; off: omitted
 
-This draft proposes 16--28 °C in 1 °C increments. It is not the approved
-internal action grid, which is 16--28 °C in 0.5 °C increments. Backend and
-Simulator/environment must confirm public validation and simulator acceptance
-before public integration.
+This draft's 16--28 °C, 1 °C increment was superseded by the approved public
+16--28 °C, 0.5 °C rule in MVP §4.
 
-For alignment with the decoder, the proposed public v1 behavior is that
-`heat`, `cool`, and `auto` require `targetC`; `off` omits `targetC` rather than
-sending `null`. The complete requested state plus changed-only commands and
-empty-list no-op are also proposed. Duplicate/conflicting commands for the
-same room/control should be rejected atomically rather than resolved by order.
-These are proposals, not decisions established by this draft or current API
-behavior; Backend and Simulator/environment must approve them. The MVP's
+The approved public v1 behavior is that `heat`, `cool`, and `auto` require
+`targetC`; `off` omits `targetC` rather than sending `null`. The complete
+requested state plus changed-only commands and empty-list no-op remain
+proposals. Duplicate/conflicting commands for the same room/control should be
+rejected atomically rather than resolved by order, pending approval. The MVP's
 atomic rejection of invalid commands is a requirement.
 
 ### 3.2 Complete example response
@@ -237,9 +233,8 @@ atomic rejection of invalid commands is a requirement.
 ```
 
 This illustrates draft output formatting only. Omitting `targetC` for `off`
-matches the current RL decoder and API acceptance, but remains a public
-contract proposal pending owner approval. It does not guarantee that the agent
-will choose these actions for the example input.
+matches the approved public HVAC target rule. It does not guarantee that the
+agent will choose these actions for the example input.
 
 ### 3.3 Output behavior and responsibilities
 

@@ -292,14 +292,19 @@ def decide(state):
         else:
             mode = room["hvac"]["mode"] if room["hvac"]["running"] else "off"
         light_on = bool(room["occupied"] and step in zone["light_hours"])
-        requested[zid] = {"lightOn": light_on, "hvacMode": mode,
-                          "targetC": target}
+        requested[zid] = {"lightOn": light_on, "hvacMode": mode}
+        if mode != "off":
+            requested[zid]["targetC"] = target
         if light_on != room["lightOn"]:
             commands.append({"type": "set_light", "room": zid,
                              "on": light_on})
-        if mode != room["hvac"]["mode"] or target != room["hvac"]["targetC"]:
-            commands.append({"type": "set_hvac", "room": zid, "mode": mode,
-                             "targetC": target})
+        if mode != room["hvac"]["mode"] or (
+            mode != "off" and target != room["hvac"]["targetC"]
+        ):
+            command = {"type": "set_hvac", "room": zid, "mode": mode}
+            if mode != "off":
+                command["targetC"] = target
+            commands.append(command)
     return {"schemaVersion": "policy-decision-v1",
             "policyVersion": POLICY_VERSION,
             "observationSchemaVersion": state["schemaVersion"],

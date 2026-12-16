@@ -193,8 +193,9 @@ curl -X POST http://localhost:8137/api/v1/commands \
 ```
 
 Commands are strictly typed: `set_light` (`room`, boolean `on`) and
-`set_hvac` (`room`, `mode` ∈ `off|heat|cool|auto`, optional `targetC` within
-16–28 °C). Unknown rooms, modes, or out-of-range targets are **rejected**
+`set_hvac` (`room`, `mode` ∈ `off|heat|cool|auto`). Active HVAC modes require
+`targetC` from 16–28 °C in 0.5 °C increments; `off` commands must omit it.
+Unknown rooms, modes, missing or extra targets, and invalid setpoints are **rejected**
 with a structured 400 error — never silently coerced — and every decision
 (accepted or rejected) is recorded in the decision log. If any command is
 invalid, the whole command list is rejected before simulation; none are applied

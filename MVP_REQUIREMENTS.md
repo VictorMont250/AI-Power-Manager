@@ -256,11 +256,10 @@ bedroom_hvac_mode, bedroom_setpoint]`.
 | Setpoint index `i` | `16.0 + 0.5 * i` °C for `i = 0..24` (16–28 °C inclusive) |
 
 This is the PPO-internal representation, not the public command schema.
-When the internal HVAC mode is `off`, ignore the setpoint component and decode
-the requested target as `None`. Stable-Baselines3 PPO 2.9.2 was smoke-tested
-with this exact space. Public room identifiers, command fields, target
-requiredness, and command-update behavior still require the confirmations
-below.
+When the internal HVAC mode is `off`, ignore the setpoint component and omit
+the target from the public requested state and command. Stable-Baselines3 PPO
+2.9.2 was smoke-tested with this exact space. Public room identifiers and
+command-update behavior still require the confirmations below.
 
 The policy-facing PPO action uses the approved RL-internal `action-space-v1`
 encoding above. It is not the backend-facing decision. The latter uses the
@@ -306,24 +305,18 @@ backend applies validated commands through the simulator and can return a
 `house-state-v1` state. The policy response itself does not claim that a
 command was applied.
 
-### Public HVAC target and command-update decisions
+### Approved public HVAC target and command-update decisions
 
-The proposed public v1 mapping aligned with `action-space-v1` is:
+The approved public v1 mapping aligned with `action-space-v1` is:
 
-| HVAC mode | Proposed public `targetC` behavior |
+| HVAC mode | Public `targetC` behavior |
 |---|---|
-| `heat`, `cool`, `auto` | Required; value is selected from 16–28 °C in 0.5 °C increments |
-| `off` | Omitted from the command and `requestedState`; do not serialize JSON `null` |
+| `heat`, `cool`, `auto` | Required; finite value from 16–28 °C in 0.5 °C increments |
+| `off` | Omit from the command and `requestedState`; do not serialize JSON `null` |
 
-This is a proposal, not a confirmed Backend/Simulator agreement. It follows
-the current decoder's active-mode target and off-mode omission. The API
-prototype allows target omission for all modes, accepts 16–28 °C without
-enforcing an increment, and rejects JSON `null`; the integration draft shows a
-numeric target for every mode and proposes 1 °C increments. Backend and
-Simulator/environment must explicitly confirm target requiredness,
-serialization, and validation before public integration. If they retain the
-API's optional-active-target behavior, the public adapter must document how it
-represents the internal selected target without silently dropping it.
+This mapping is approved for the public contract. Backend and Simulator
+validation require a target for active modes, reject a target for `off`, and
+enforce the finite 16–28 °C range and 0.5 °C increments. JSON `null` is invalid.
 
 The public complete-`requestedState` plus changed-only-`commands` convention
 and empty-list no-op are proposals from this MVP, not yet approved cross-team
@@ -648,10 +641,9 @@ not by itself a performance target or an evaluation success threshold.
    The five-result reset/step contract is approved in section 2;
    Simulator/environment and Backend must confirm and deliver the maintained
    implementation, concrete command/info schemas, and cadence.
-3. Public HVAC target bounds/increments and target requiredness by mode, plus
-   command-update semantics, idempotency, and duplicate/conflicting-command
-   handling. Internal encoding and its 16–28 °C / 0.5 °C grid are approved in
-   section 4; public validation must be confirmed compatible with them.
+3. Command-update semantics, idempotency, and duplicate/conflicting-command
+   handling. Public active-target requirements and the 16–28 °C / 0.5 °C grid
+   are approved in section 4.
 4. Profile assignment/version ownership, observation visibility of planned
    arrivals/departures and awake/asleep status, and seeded profile variation.
    Extending simulator-owned profiles with occupant activity, the wake/sleep

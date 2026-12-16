@@ -8,10 +8,11 @@ RL Agent and compares them with the authoritative
 supersede the MVP.
 
 The internal RL action-space design below is approved as `action-space-v1` in
-MVP section 4. It does not approve or replace the public command contract.
+MVP section 4. The public HVAC target rules are also approved there: active
+modes require a 16–28 °C target in 0.5 °C increments, while `off` omits it.
 Backend and Simulator/environment confirmations remain required for public
-room IDs, command fields, target requiredness, update semantics, and the
-authoritative simulator interface. The decoder is used through explicit
+room IDs, other command fields, update semantics, and the authoritative
+simulator interface. The decoder is used through explicit
 injection in the development mock integration; it is not the default
 `SmartHomeEnv` translator and is not connected to an authoritative simulator.
 
@@ -31,10 +32,10 @@ Classification:
 | The policy controls lighting and HVAC only. | **Confirmed by MVP** | The policy must not directly set indoor/outdoor temperature, time, occupancy, energy consumption, bills, or comfort scores (MVP §4). |
 | Internal room order is `living` then `bedroom`. | **Confirmed for `action-space-v1`; public canonical IDs remain open** | MVP §4 now names the internal components. Backend and Simulator/environment must still confirm public `house-state-v1` and command room IDs (MVP §§3, 10). |
 | Internal lighting values are `0 = off`, `1 = on`. | **Confirmed by MVP for `action-space-v1`** | This does not by itself approve the wire-level lighting command schema. |
-| Internal HVAC values are `0 = off`, `1 = heat`, `2 = cool`, `3 = auto`. | **Confirmed by MVP for `action-space-v1`** | Physical mode behavior and public command requirements remain simulator/backend matters. |
-| Internal setpoint choices are 16–28 °C in 0.5 °C increments. | **Confirmed by MVP for `action-space-v1`** | API bounds match but its validator does not enforce the grid. Public validation and simulator acceptance still need confirmation. |
-| When internal HVAC mode is `off`, ignore its setpoint and decode the target as `None`. | **Confirmed by MVP for `action-space-v1`** | Public `requestedState` serialization remains unresolved; API rejects JSON `null` but accepts omission. |
-| In internal `heat`, `cool`, and `auto` modes, the action has one setpoint choice. | **Confirmed by MVP for `action-space-v1`** | Public command target requiredness remains open; the API currently accepts omission for all modes. |
+| Internal HVAC values are `0 = off`, `1 = heat`, `2 = cool`, `3 = auto`. | **Confirmed by MVP for `action-space-v1`** | The Simulator owns physical mode behavior; public target rules are recorded in the following rows. |
+| Setpoint choices are 16–28 °C in 0.5 °C increments. | **Confirmed by MVP for internal and public v1** | Backend and authoritative simulator validators enforce the approved grid. |
+| When HVAC mode is `off`, ignore its internal setpoint and omit public `targetC`. | **Confirmed by MVP for internal and public v1** | JSON `null` and a target-bearing `off` command are invalid. |
+| In `heat`, `cool`, and `auto` modes, the action has one setpoint choice and the public command requires `targetC`. | **Confirmed by MVP for internal and public v1** | Target is finite and in the approved range/grid. |
 | The internal action contains an `auto` category. | **Confirmed by MVP for `action-space-v1`; simulator behavior unresolved** | API deadband behavior is prototype evidence only, pending Simulator/environment confirmation. |
 | Occupancy-aware comfort and energy-saving priorities belong to policy/reward design, not decoder rules. | **Compatible proposal not explicitly specified by MVP** | The policy may issue device commands, while reward is separate from simulator state and evaluation metrics. Exact reward criteria remain open (MVP §§2, 5, 10). |
 | Use the six-component factorized `MultiDiscrete` space and fixed ordering documented below. | **Confirmed by MVP for `action-space-v1`** | It is an RL-internal schema, not a public command encoding. Installed SB3 PPO compatibility was smoke-tested with the exact space. |
@@ -93,10 +94,8 @@ the decoded decision for traceability.
   approve the public command schema or authorize training before the remaining
   simulator, reward, safety, and training-permission dependencies are resolved.
 - **Backend API:** The API uses `living` and `bedroom`, modes
-  `off | heat | cool | auto`, and accepts numeric targets from 16–28 °C.
-  Its validator does not enforce a setpoint increment. The 0.5 °C internal
-  grid is within those bounds. Omitting `targetC` is accepted for all modes;
-  sending `targetC: null` is rejected.
+  `off | heat | cool | auto`; its public validator requires active targets,
+  omits targets for `off`, and enforces 16–28 °C in 0.5 °C increments.
 - **Simulator behavior:** The API simulation core uses its effective
   occupancy/time-based setpoint when a command omits a target. Its `auto`
   mode changes heating/cooling around the target with a 0.5 °C deadband.
@@ -175,17 +174,12 @@ most one command per room/control.
   internal decoder, which is wired through the explicit development
   configuration with [`rl_agent/env/mock_simulator.py`](rl_agent/env/mock_simulator.py).
   No authoritative simulator integration exists.
-- The API README documents `targetC` as optional within 16–28 °C, and the API
-  validator enforces the inclusive bounds but no increment
+- The API README and validator now require `targetC` for active modes, omit it
+  for `off`, and enforce the approved 16–28 °C / 0.5 °C grid
   ([`README.md`](../API/README.md), [`api.py`](../API/api.py)). Evaluation
-  documentation and the integration draft use 1 °C steps; these are not the
-  approved internal schema. Internal `action-space-v1` is 16–28 °C at 0.5 °C;
-  public enforcement of that grid remains to be confirmed.
-- The API accepts an omitted `targetC` for every HVAC mode; the integration
-  draft lists `targetC` as a number and originally showed it on an `off`
-  command. Neither source establishes approved mode-specific requiredness.
-  The proposed public behavior follows the decoder (active target required,
-  `off` omitted) but requires Backend/Simulator approval.
+  and the authoritative simulator rejects missing active targets, target-
+  bearing `off` commands, and values outside the approved grid. Evaluation
+  documentation and the integration draft remain to be reconciled.
 - [`Integration_Contract_Draft_v1.md`](Integration_Contract_Draft_v1.md)
   remains non-authoritative. Its 1 °C increment and target-bearing `off`
   example are draft proposals, not the approved internal schema or public

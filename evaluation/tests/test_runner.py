@@ -72,7 +72,6 @@ def make_info():
                 "bedroom": {
                     "lightOn": True,
                     "hvacMode": "off",
-                    "targetC": None,
                 },
             },
             commands=[

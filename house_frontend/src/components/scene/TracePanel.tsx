@@ -13,7 +13,7 @@ const ROOM_NAMES: Record<RoomId, string> = { living: "Living room", bedroom: "Be
 function describe(command: Command): string {
   const room = ROOM_NAMES[command.room];
   if (command.type === "set_light") return `${room}: light ${command.on ? "on" : "off"}`;
-  const target = command.targetC !== undefined ? ` to ${command.targetC} °C` : "";
+  const target = "targetC" in command ? ` to ${command.targetC} °C` : "";
   return `${room}: heating/cooling ${command.mode}${target}`;
 }
 

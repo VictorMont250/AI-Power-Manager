@@ -4,8 +4,8 @@ import { z } from "zod";
  * Contract for a live demo session.
  *
  * Source: MVP_REQUIREMENTS.md (house-state-v1, policy-decision-v1, demo-step-v1).
- * Everything here is PROPOSED until the teams approve it. When a field changes,
- * change the schema here and the rest of the app follows through the inferred types.
+ * Approved and proposed fields are tracked in MVP_REQUIREMENTS.md. When a
+ * contract changes, update the schema here and the inferred types follow.
  */
 
 /* ---------- rooms and HVAC ---------- */
@@ -54,26 +54,45 @@ export type HouseState = z.infer<typeof HouseStateSchema>;
 
 /* ---------- commands and policy-decision-v1 ---------- */
 
-export const CommandSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("set_light"),
-    room: RoomIdSchema,
-    on: z.boolean(),
-  }),
+const ActiveHvacModeSchema = z.enum(["heat", "cool", "auto"]);
+const SetLightCommandSchema = z.object({
+  type: z.literal("set_light"),
+  room: RoomIdSchema,
+  on: z.boolean(),
+});
+// Keep range/grid checks server-side so rejected decisions remain traceable.
+const SetHvacCommandSchema = z.union([
   z.object({
     type: z.literal("set_hvac"),
     room: RoomIdSchema,
-    mode: HvacModeSchema,
-    targetC: z.number().optional(),
-  }),
+    mode: ActiveHvacModeSchema,
+    targetC: z.number(),
+  }).strict(),
+  z.object({
+    type: z.literal("set_hvac"),
+    room: RoomIdSchema,
+    mode: z.literal("off"),
+  }).strict(),
+]);
+export const CommandSchema = z.union([
+  SetLightCommandSchema,
+  SetHvacCommandSchema,
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
-const RequestedRoomSchema = z.object({
-  lightOn: z.boolean(),
-  hvacMode: HvacModeSchema,
-  targetC: z.number().nullable().optional(),
-});
+const RequestedRoomSchema = z.union([
+  z.object({
+    lightOn: z.boolean(),
+    hvacMode: ActiveHvacModeSchema,
+    targetC: z.number(),
+  }).strict(),
+  // Normalize older replay traces that serialized an off target as null.
+  z.object({
+    lightOn: z.boolean(),
+    hvacMode: z.literal("off"),
+    targetC: z.null().optional(),
+  }).strict().transform(({ lightOn, hvacMode }) => ({ lightOn, hvacMode })),
+]);
 
 export const PolicyDecisionSchema = z.object({
   schemaVersion: z.literal("policy-decision-v1"),

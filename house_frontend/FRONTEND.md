@@ -103,7 +103,7 @@ All shapes live in `src/types/simulation.ts` as Zod schemas, and the TypeScript 
 - A **step** is `{ step, state, decision, validation, nextState, outcome }`.
 - `state` is what the policy saw. `nextState` is the house after the decision, and it equals `state` when the decision was rejected. The 3D scene shows `nextState`.
 - `outcome` holds energy by type, cost for the hour and comfort per room. Comfort is `null` for an empty room.
-- Commands are `set_light` and `set_hvac`. Rooms are `living` and `bedroom`. Setpoints run 16 to 28 °C.
+- Commands are `set_light` and `set_hvac`. Rooms are `living` and `bedroom`. Active HVAC modes require `targetC` from 16 to 28 °C in 0.5 °C increments; `off` omits `targetC`.
 - Timestamps are ISO 8601 with an offset. The house time zone is America/Halifax.
 
 Demo run totals are summed on the frontend from the per-step `outcome`. Evaluation replay totals use the recorded per-step energy, cost, and reward; unavailable values are shown as unavailable rather than inferred. The backend's demo `summary` adds the full fixed monthly charge to every window, so we do not use it, and the UI says the fixed charge is not included.
@@ -143,7 +143,3 @@ Colours are defined once in the `@theme` block in `globals.css` and used as Tail
 - Hooks that read the URL (`usePathname`) must sit inside `<Suspense>`.
 - Anything that fetches at request time (`listRuns()`, `findRun()`) must be awaited inside a component wrapped in `<Suspense>`. Otherwise Next stops with "uncached data during prerendering".
 - Do not change values returned by hooks (the React Compiler lint rule `react-hooks/immutability`). Clone first, as `Occupant.tsx` does with its texture.
-
-## Not built yet
-
-- **Command rules:** `targetC` is optional in `types/simulation.ts`. Make it required for `heat`, `cool` and `auto` once Backend and Simulator agree on the command rules.

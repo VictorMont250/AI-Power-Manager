@@ -135,8 +135,8 @@ Dependency rules:
 - The decoder depends on the internal action and public command definitions,
   not on PPO implementation details.
 - Public command semantics follow section 4 of `MVP_REQUIREMENTS.md`. The
-  internal `action-space-v1` is approved; public target validation and
-  command-update decisions remain open until Backend and Simulator/environment
+  internal `action-space-v1` and public HVAC target validation are approved.
+  Command-update decisions remain open until Backend and Simulator/environment
   confirm them.
 - PPO pipeline scaffolding is owned by `rl_agent/train/`. It validates the approved
   internal action dimensions, creates SB3 callbacks/checkpoints, wraps

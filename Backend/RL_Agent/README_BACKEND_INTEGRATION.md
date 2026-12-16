@@ -101,13 +101,11 @@ Output:
     "requestedState": {
         "living": {
             "lightOn": True,
-            "hvacMode": "off",
-            "targetC": None
+            "hvacMode": "off"
         },
         "bedroom": {
             "lightOn": False,
-            "hvacMode": "off",
-            "targetC": None
+            "hvacMode": "off"
         }
     },
     "commands": [
@@ -195,7 +193,7 @@ The PPO action contains six values:
 | HVAC 3 | AUTO |
 | Setpoint index 0–24 | 16–28°C in 0.5°C increments |
 
-When HVAC mode is OFF, the decoder sets `targetC` to `None`. The raw setpoint index is ignored.
+When HVAC mode is OFF, the decoder omits `targetC` from the requested state and command. The raw setpoint index is ignored.
 
 The decoder compares the requested state with the current house state and generates commands only for changes.
 
@@ -244,13 +242,11 @@ Raw action: [1, 0, 24, 0, 0, 1]
 Requested state: {
     "living": {
         "lightOn": True,
-        "hvacMode": "off",
-        "targetC": None
+        "hvacMode": "off"
     },
     "bedroom": {
         "lightOn": False,
-        "hvacMode": "off",
-        "targetC": None
+        "hvacMode": "off"
     }
 }
 

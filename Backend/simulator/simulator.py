@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from math import isfinite
+from math import isclose, isfinite
 from numbers import Real
 from typing import Any
 
@@ -31,6 +31,10 @@ from .measurements import (
 from .schedules import HouseholdSchedule, RoomActivity
 from .state import HVACMode, HVACState, HouseState, RoomState
 from .reward import REWARD_VERSION, calculate_reward_v1
+
+SETPOINT_MIN_C = 16.0
+SETPOINT_MAX_C = 28.0
+SETPOINT_INCREMENT_C = 0.5
 
 
 @dataclass(frozen=True)
@@ -556,6 +560,21 @@ class SmartHomeSimulator:
                         command.get("targetC"),
                         "targetC",
                     )
+                    if not SETPOINT_MIN_C <= target <= SETPOINT_MAX_C:
+                        raise ValueError(
+                            "targetC must be between 16 and 28 °C"
+                        )
+                    setpoint_index = (
+                        target - SETPOINT_MIN_C
+                    ) / SETPOINT_INCREMENT_C
+                    if not isclose(
+                        setpoint_index,
+                        round(setpoint_index),
+                        abs_tol=1e-9,
+                    ):
+                        raise ValueError(
+                            "targetC must use 0.5 °C increments"
+                        )
                     target_provided = True
                 control = "hvac"
                 parsed[str(room_id)] = _RoomCommand(

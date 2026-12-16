@@ -6,7 +6,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from numbers import Integral, Real
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Literal, TypedDict, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -29,10 +29,18 @@ SETPOINT_MIN_C = 16.0
 SETPOINT_INCREMENT_C = 0.5
 
 
-class RequestedRoomState(TypedDict):
+class ActiveRequestedRoomState(TypedDict):
     lightOn: bool
-    hvacMode: HvacMode
-    targetC: float | None
+    hvacMode: Literal["heat", "cool", "auto"]
+    targetC: float
+
+
+class OffRequestedRoomState(TypedDict):
+    lightOn: bool
+    hvacMode: Literal["off"]
+
+
+RequestedRoomState = ActiveRequestedRoomState | OffRequestedRoomState
 
 
 class RequestedState(TypedDict):
@@ -46,13 +54,20 @@ class SetLightCommand(TypedDict):
     on: bool
 
 
-class SetHvacCommand(TypedDict):
+class ActiveSetHvacCommand(TypedDict):
     type: Literal["set_hvac"]
     room: RoomId
-    mode: HvacMode
-    targetC: NotRequired[float]
+    mode: Literal["heat", "cool", "auto"]
+    targetC: float
 
 
+class OffSetHvacCommand(TypedDict):
+    type: Literal["set_hvac"]
+    room: RoomId
+    mode: Literal["off"]
+
+
+SetHvacCommand = ActiveSetHvacCommand | OffSetHvacCommand
 Command = SetLightCommand | SetHvacCommand
 
 
@@ -91,16 +106,20 @@ def decode_action(
         light_on = bool(action_values[action_offset])
         hvac_mode = HVAC_MODES[action_values[action_offset + 1]]
         setpoint_index = action_values[action_offset + 2]
-        target_c = (
-            None
-            if hvac_mode == "off"
-            else SETPOINT_MIN_C + SETPOINT_INCREMENT_C * setpoint_index
-        )
-        requested_rooms[room] = {
-            "lightOn": light_on,
-            "hvacMode": hvac_mode,
-            "targetC": target_c,
-        }
+        if hvac_mode == "off":
+            requested_room: RequestedRoomState = {
+                "lightOn": light_on,
+                "hvacMode": "off",
+            }
+            target_c = None
+        else:
+            target_c = SETPOINT_MIN_C + SETPOINT_INCREMENT_C * setpoint_index
+            requested_room = {
+                "lightOn": light_on,
+                "hvacMode": hvac_mode,
+                "targetC": target_c,
+            }
+        requested_rooms[room] = requested_room
 
         current = current_controls[room]
         if light_on != current.light_on:
@@ -112,13 +131,19 @@ def decode_action(
         if hvac_mode != "off" and target_c != current.target_c:
             hvac_changed = True
         if hvac_changed:
-            command: SetHvacCommand = {
-                "type": "set_hvac",
-                "room": room,
-                "mode": hvac_mode,
-            }
-            if target_c is not None:
-                command["targetC"] = target_c
+            if hvac_mode == "off":
+                command: SetHvacCommand = {
+                    "type": "set_hvac",
+                    "room": room,
+                    "mode": "off",
+                }
+            else:
+                command = {
+                    "type": "set_hvac",
+                    "room": room,
+                    "mode": hvac_mode,
+                    "targetC": target_c,
+                }
             commands.append(command)
 
     return DecodedAction(

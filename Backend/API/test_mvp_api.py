@@ -77,6 +77,48 @@ class TestBatchInference(unittest.TestCase):
 
 
 class TestDemoStep(unittest.TestCase):
+    def test_hvac_target_boundaries_and_half_degree_steps_are_accepted(self):
+        commands = [
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": target}
+            for target in (16, 16.5, 28)
+        ]
+        commands.append({"type": "set_hvac", "room": "living", "mode": "off"})
+        for command in commands:
+            with self.subTest(command=command):
+                code, response = mvp.demo_step({
+                    "scenario": "routine",
+                    "step": 7,
+                    "decision": {"commands": [command]},
+                })
+
+                self.assertEqual(code, 200)
+                self.assertEqual(response["validation"]["status"], "ok")
+
+    def test_hvac_target_rules_are_enforced(self):
+        commands = (
+            {"type": "set_hvac", "room": "living", "mode": "heat"},
+            {"type": "set_hvac", "room": "living", "mode": "off",
+             "targetC": 20},
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": 20.25},
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": 28.5},
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": 15.5},
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                code, response = mvp.demo_step({
+                    "scenario": "routine",
+                    "step": 7,
+                    "decision": {"commands": [command]},
+                })
+
+                self.assertEqual(code, 200)
+                self.assertEqual(response["validation"]["status"], "rejected")
+                self.assertIn("targetC", response["validation"]["errors"][0]["message"])
+
     def test_invalid_command_rejected_not_coerced(self):
         code, res = mvp.demo_step({
             "scenario": "routine", "step": 7,
@@ -245,6 +287,30 @@ class TestPoliciesAndRationale(unittest.TestCase):
         decision = mvp.decide(mvp.build_house_state("routine", 7))
         self.assertIn("rationale", decision)
         self.assertTrue(decision["rationale"])
+
+    def test_baseline_off_request_omits_target(self):
+        state = mvp.build_house_state("routine", 7)
+        living = state["rooms"]["living"]
+        zone = next(zone for zone in mvp.core.ZONES if zone["id"] == "living")
+        target = mvp.core.zone_setpoint(zone, 7)
+        living["indoorTempC"] = target
+        living["hvac"]["mode"] = "heat"
+        living["hvac"]["running"] = False
+        living["hvac"]["targetC"] = target
+
+        decision = mvp.decide(state)
+        requested = decision["requestedState"]["living"]
+        command = next(
+            command
+            for command in decision["commands"]
+            if command.get("type") == "set_hvac"
+            and command.get("room") == "living"
+        )
+
+        self.assertEqual(requested["hvacMode"], "off")
+        self.assertNotIn("targetC", requested)
+        self.assertEqual(command["mode"], "off")
+        self.assertNotIn("targetC", command)
 
     def test_state_seed_selects_the_day(self):
         s = mvp.build_house_state("routine", 7, seed=7)

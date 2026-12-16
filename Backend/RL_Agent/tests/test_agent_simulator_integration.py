@@ -67,7 +67,7 @@ def test_agent_commands_update_simulator() -> None:
             assert actual_room["hvac"]["mode"] == requested_room["hvacMode"]
 
             if requested_room["hvacMode"] == "off":
-                assert requested_room["targetC"] is None
+                assert "targetC" not in requested_room
             else:
                 assert (
                     actual_room["hvac"]["targetC"]
