@@ -88,12 +88,12 @@ reimplement its physical transitions.
 
 - [x] Agree the mapper's module location and ownership. The mapper is owned by
   the RL Agent/training team at
-  [`src/env/observation_mapper.py`](./src/env/observation_mapper.py). It converts
+  [`rl_agent/env/observation_mapper.py`](./rl_agent/env/observation_mapper.py). It converts
   the authoritative simulator state into the approved numerical policy
   observation. `SmartHomeEnv` calls it but does not contain mapping logic.
 - [x] Define a versioned RL numeric observation schema and deterministic
   feature ordering from the selected current-state fields in
-  [`src/schemas/observation-v1.md`](./src/schemas/observation-v1.md).
+  [`rl_agent/schemas/observation-v1.md`](./rl_agent/schemas/observation-v1.md).
 - [x] Include the selected current policy inputs and exclude future occupancy
   and evaluation-only values from the policy vector.
 - [x] Implement explicit source schema/version/value validation; reject
@@ -121,7 +121,7 @@ alignment.
   installed Stable-Baselines3 2.9.2 using the exact six-component space.
 - [x] Implement deterministic conversion from raw PPO action plus current
   house state to the internal requested state and command proposal in
-  [`src/decode/action_decoder.py`](./src/decode/action_decoder.py).
+  [`rl_agent/decode/action_decoder.py`](./rl_agent/decode/action_decoder.py).
 - [x] Ensure decoded commands control lighting/HVAC only; preserve the raw
   action; reject invalid actions explicitly; do not silently clamp or coerce.
 - [ ] During initial development training, fail the attempt explicitly for an
@@ -167,7 +167,7 @@ intentionally supplies no mock/API defaults.
 ## 5. Authoritative simulator integration and environment validation
 
 - [x] Provide a deterministic, explicitly provisional mock simulator at
-  [`src/env/mock_simulator.py`](./src/env/mock_simulator.py) for local
+  [`rl_agent/env/mock_simulator.py`](./rl_agent/env/mock_simulator.py) for local
   Gymnasium and observation-mapper development. Its interface and assumptions
   are not authoritative and do not satisfy simulator integration.
 - [ ] Obtain the shared simulator implementation/package and its maintained,

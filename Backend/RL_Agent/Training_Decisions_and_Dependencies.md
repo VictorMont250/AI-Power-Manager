@@ -43,7 +43,7 @@ Status meanings:
 The RL training environment uses a 60-minute simulator interval and a
 168-step episode, representing one simulated week. These are configured in
 [`configs/training_environment.yaml`](configs/training_environment.yaml) and
-consumed by `src/train/offline_environment.py`. The factory passes the
+consumed by `rl_agent/train/offline_environment.py`. The factory passes the
 interval to `SmartHomeSimulator` and supplies the episode limit through the
 existing `reset(options={"max_episode_steps": N})` adapter path. PPO's
 `total_timesteps` remains a separate aggregate training budget.
@@ -86,7 +86,7 @@ not document a persistent, seeded reset/step interface for a Gymnasium
 adapter. It must not be assumed to be the authoritative simulator interface
 without confirmation.
 
-For local development, [`src/env/mock_simulator.py`](src/env/mock_simulator.py)
+For local development, [`rl_agent/env/mock_simulator.py`](rl_agent/env/mock_simulator.py)
 provides a deterministic, explicitly provisional simulator double. Its seeded
 state and simple transition heuristics support Gymnasium and observation-mapper
 development only. It does not resolve this missing dependency and must not be
@@ -176,8 +176,8 @@ release metadata.
 
 ### 4. Action constraints and command semantics
 
-**Assessment: Partial; atomic invalid-action handling is defined, but the
-action/command contract is not approved in full.**
+**Assessment: Partial; public HVAC target rules are approved, while
+command-update semantics and the wider public contract remain open.**
 
 **What the documents define:** `MVP_REQUIREMENTS.md` section 4 resolves that
 the policy may request lighting and HVAC controls only; it must not directly
@@ -186,17 +186,16 @@ set physical state or evaluation outputs. The internal
 mappings, and the 16–28 °C / 0.5 °C setpoint grid. The proposed public
 `policy-decision-v1` shape describes a complete `requestedState` and
 changed-controls-only `commands`, with an empty list meaning no changes.
-However, the MVP explicitly says this convention still requires team
-approval and a decision on idempotency and duplicate/conflicting commands.
-It now also specifies that any invalid command rejects the complete action:
-none of its commands apply and simulator state/time do not advance. Public
-target requiredness, public target validation, and command semantics remain
-open; the internal encoding and grid are approved.
+The approved public HVAC target rules require a 16–28 °C target in 0.5 °C
+increments for `heat`, `cool`, and `auto`; `off` omits the target. The MVP also
+specifies that any invalid command rejects the complete action: none of its
+commands apply and simulator state/time do not advance. The complete-state /
+changed-only convention, idempotency, and duplicate/conflicting-command
+handling remain open.
 
 The [API README, “Commands example”](../API/README.md#commands-example-35)
 supports `set_light` and `set_hvac`, lists `off | heat | cool | auto`, and
-documents an optional `targetC` with a 16–28 °C range. Those are current API
-semantics, not an approved MVP action space. The
+documents the approved active-target requirements. The
 [evaluation required-data contract, “Policy decisions”](../../evaluation/required_data.md#policy-decisions-what-the-policy-returns-mvp-section-4)
 also states 16–28 °C and an invalid-command reward penalty of 1.0; the MVP
 does not approve those values, and its proposed reward formula does not
@@ -207,17 +206,14 @@ validation. Simulator/environment owns accepted controls and safety
 enforcement. The internal PPO representation is approved; Backend and
 Simulator/environment must confirm public acceptance of decoded outputs.
 
-**Question to unblock:** “Please approve the public command schema and exact
-semantics: canonical rooms, allowed HVAC modes, whether `targetC` is required
-for each mode, valid target bounds/increments, and how complete
-`requestedState` maps to changed-only commands. Are duplicate or conflicting
-commands rejected, ordered, or resolved another way, and what are the
-idempotency rules? Which PPO action encodings are supported by the selected
-algorithm?”
+**Remaining question:** Are duplicate or conflicting commands rejected,
+ordered, or resolved another way, and what are the idempotency rules? The
+canonical room IDs, broader public command schema, complete `requestedState`
+mapping, and supported PPO action encodings also require confirmation.
 
 **RL dependency:** The internal action space and decoder are implemented.
-Public command adaptation, target validation, and deployable simulator
-integration remain blocked on the decisions above.
+Public target validation is aligned; remaining command semantics and
+deployable simulator integration depend on the decisions above.
 
 ### 5. Occupancy profiles
 
@@ -396,7 +392,7 @@ for every decision in MVP section 10.
 ## Decisions already resolved by the authoritative MVP
 
 - The observation mapper location and ownership are resolved for the RL Agent:
-  `src/env/observation_mapper.py` belongs to the RL Agent/training team.
+  `rl_agent/env/observation_mapper.py` belongs to the RL Agent/training team.
   It converts the authoritative simulator state to the approved numerical
   policy observation; `SmartHomeEnv` calls the mapper without containing
   mapping logic.

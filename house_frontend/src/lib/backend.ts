@@ -1,5 +1,9 @@
 import { DemoRunSchema, PolicyListSchema } from "@/types/simulation";
 import type { DemoRun } from "@/types/simulation";
+import {
+  EvaluationTrajectoryBatchSchema,
+} from "@/types/evaluation";
+import type { EvaluationTrajectoryBatch } from "@/types/evaluation";
 
 /**
  * Server-side only: used by the route handlers under src/app/api.
@@ -14,22 +18,43 @@ export const BACKEND_URL = process.env.BACKEND_URL?.replace(/\/$/, "") ?? "";
 export function runSessionId(
   scenario: string,
   seed: number,
+  policyVersion: string,
   startDate?: string,
 ): string {
-  return `run_${scenario}_${seed}${startDate ? `_${startDate}` : ""}`;
+  return `policy-run~${encodeURIComponent(scenario)}~${encodeURIComponent(policyVersion)}~${seed}${startDate ? `~${startDate}` : ""}`;
 }
 
 export function parseRunSessionId(
   id: string,
-): { scenario: string; seed: number; startDate?: string } | null {
-  const match = /^run_([a-z]+(?:-[a-z]+)*)_(-?\d+)(?:_(\d{4}-\d{2}-\d{2}))?$/.exec(id);
-  return match
-    ? { scenario: match[1], seed: Number(match[2]), startDate: match[3] }
+): { scenario: string; seed: number; policyVersion: string; startDate?: string } | null {
+  const policyRun =
+    /^policy-run~([^~]+)~([^~]+)~(-?\d+)(?:~(\d{4}-\d{2}-\d{2}))?$/.exec(id);
+  if (policyRun) {
+    try {
+      return {
+        scenario: decodeURIComponent(policyRun[1]),
+        policyVersion: decodeURIComponent(policyRun[2]),
+        seed: Number(policyRun[3]),
+        startDate: policyRun[4],
+      };
+    } catch {
+      return null;
+    }
+  }
+  const legacyRun =
+    /^run_([a-z]+(?:-[a-z]+)*)_(-?\d+)(?:_(\d{4}-\d{2}-\d{2}))?$/.exec(id);
+  return legacyRun
+    ? {
+        scenario: legacyRun[1],
+        seed: Number(legacyRun[2]),
+        policyVersion: "rule-baseline-mvp-001",
+        startDate: legacyRun[3],
+      }
     : null;
 }
 
 export async function backendScenarioIds(): Promise<string[]> {
-  const response = await fetch(`${BACKEND_URL}/api/mvp/scenarios`, {
+  const response = await fetch(`${BACKEND_URL}/api/mvp/policy-demo/scenarios`, {
     cache: "no-store",
   });
   if (!response.ok) throw new Error(`backend returned ${response.status}`);
@@ -58,9 +83,37 @@ export async function fetchRun(
 }
 
 export async function backendPolicies() {
-  const response = await fetch(`${BACKEND_URL}/api/mvp/policies`, {
+  const response = await fetch(`${BACKEND_URL}/api/mvp/policy-demo/policies`, {
     cache: "no-store",
   });
   if (!response.ok) throw new Error(`backend returned ${response.status}`);
   return PolicyListSchema.parse(await response.json());
+}
+
+export async function fetchPolicyDemoRun(
+  policyVersion: string,
+  scenario: string,
+  seed: number,
+  from: number,
+  count: number,
+  startDate?: string,
+): Promise<EvaluationTrajectoryBatch> {
+  const response = await fetch(`${BACKEND_URL}/api/mvp/policy-demo/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      policyVersion,
+      scenario,
+      seed,
+      from,
+      count,
+      ...(startDate ? { startDate } : {}),
+    }),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`backend returned ${response.status} ${text}`.trim());
+  }
+  return EvaluationTrajectoryBatchSchema.parse(await response.json());
 }

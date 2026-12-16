@@ -7,7 +7,12 @@ per-item error isolation (section 4), deterministic seeded demo states
 (section 8), and command rejection without coercion (section 9.2).
 """
 
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import mvp_api as mvp
 
@@ -72,6 +77,48 @@ class TestBatchInference(unittest.TestCase):
 
 
 class TestDemoStep(unittest.TestCase):
+    def test_hvac_target_boundaries_and_half_degree_steps_are_accepted(self):
+        commands = [
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": target}
+            for target in (16, 16.5, 28)
+        ]
+        commands.append({"type": "set_hvac", "room": "living", "mode": "off"})
+        for command in commands:
+            with self.subTest(command=command):
+                code, response = mvp.demo_step({
+                    "scenario": "routine",
+                    "step": 7,
+                    "decision": {"commands": [command]},
+                })
+
+                self.assertEqual(code, 200)
+                self.assertEqual(response["validation"]["status"], "ok")
+
+    def test_hvac_target_rules_are_enforced(self):
+        commands = (
+            {"type": "set_hvac", "room": "living", "mode": "heat"},
+            {"type": "set_hvac", "room": "living", "mode": "off",
+             "targetC": 20},
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": 20.25},
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": 28.5},
+            {"type": "set_hvac", "room": "living", "mode": "heat",
+             "targetC": 15.5},
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                code, response = mvp.demo_step({
+                    "scenario": "routine",
+                    "step": 7,
+                    "decision": {"commands": [command]},
+                })
+
+                self.assertEqual(code, 200)
+                self.assertEqual(response["validation"]["status"], "rejected")
+                self.assertIn("targetC", response["validation"]["errors"][0]["message"])
+
     def test_invalid_command_rejected_not_coerced(self):
         code, res = mvp.demo_step({
             "scenario": "routine", "step": 7,
@@ -241,10 +288,235 @@ class TestPoliciesAndRationale(unittest.TestCase):
         self.assertIn("rationale", decision)
         self.assertTrue(decision["rationale"])
 
+    def test_baseline_off_request_omits_target(self):
+        state = mvp.build_house_state("routine", 7)
+        living = state["rooms"]["living"]
+        zone = next(zone for zone in mvp.core.ZONES if zone["id"] == "living")
+        target = mvp.core.zone_setpoint(zone, 7)
+        living["indoorTempC"] = target
+        living["hvac"]["mode"] = "heat"
+        living["hvac"]["running"] = False
+        living["hvac"]["targetC"] = target
+
+        decision = mvp.decide(state)
+        requested = decision["requestedState"]["living"]
+        command = next(
+            command
+            for command in decision["commands"]
+            if command.get("type") == "set_hvac"
+            and command.get("room") == "living"
+        )
+
+        self.assertEqual(requested["hvacMode"], "off")
+        self.assertNotIn("targetC", requested)
+        self.assertEqual(command["mode"], "off")
+        self.assertNotIn("targetC", command)
+
     def test_state_seed_selects_the_day(self):
         s = mvp.build_house_state("routine", 7, seed=7)
         self.assertTrue(s["simulation"]["timestamp"]
                         .startswith("2026-01-08"))
+
+
+class TestEvaluationTrajectory(unittest.TestCase):
+    def setUp(self):
+        self.run_id = "evaluation-run-001"
+        self.steps = [{"step": index} for index in range(5)]
+        self.trajectory = {
+            "schemaVersion": "evaluation-trajectory-v1",
+            "policyVersion": "ppo-test",
+            "scenario": "working_weekday",
+            "seed": 42,
+            "scorecard": {"energy_kwh": 12.5},
+            "steps": self.steps,
+        }
+        self.run = {
+            "runId": self.run_id,
+            "tags": {"runType": "evaluation"},
+        }
+
+    def test_returns_requested_trajectory_window(self):
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([self.run], "sqlite")),
+            patch.object(
+                mvp,
+                "_trajectory_from_mlflow",
+                return_value=self.trajectory,
+            ),
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id, 1, 2)
+
+        self.assertEqual(code, 200)
+        self.assertEqual(result["fromStep"], 1)
+        self.assertEqual(result["nextStep"], 3)
+        self.assertEqual(result["totalSteps"], 5)
+        self.assertFalse(result["done"])
+        self.assertEqual(result["steps"], self.steps[1:3])
+        self.assertEqual(result["policyVersion"], "ppo-test")
+
+    def test_last_window_is_marked_done(self):
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([self.run], "sqlite")),
+            patch.object(
+                mvp,
+                "_trajectory_from_mlflow",
+                return_value=self.trajectory,
+            ),
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id, 4, 24)
+
+        self.assertEqual(code, 200)
+        self.assertEqual(result["steps"], self.steps[4:])
+        self.assertTrue(result["done"])
+
+    def test_rejects_invalid_page_size(self):
+        code, result = mvp.evaluation_trajectory(self.run_id, 0, 0)
+        self.assertEqual(code, 400)
+        self.assertIn("count", result["error"])
+
+    def test_missing_trajectory_explains_that_the_run_must_be_repeated(self):
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([self.run], "sqlite")),
+            patch.object(mvp, "_trajectory_from_mlflow", return_value=None),
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id)
+
+        self.assertEqual(code, 404)
+        self.assertIn("no archived evaluation trajectory", result["error"])
+        self.assertIn("re-run", result["error"])
+
+    def test_does_not_serve_training_runs_as_evaluations(self):
+        training_run = {
+            "runId": self.run_id,
+            "tags": {"runType": "training"},
+        }
+        with (
+            patch.object(mvp, "_mlflow_source", return_value={"available": True}),
+            patch.object(mvp, "_read_runs", return_value=([training_run], "sqlite")),
+            patch.object(mvp, "_trajectory_from_mlflow") as read_trajectory,
+        ):
+            code, result = mvp.evaluation_trajectory(self.run_id)
+
+        self.assertEqual(code, 404)
+        self.assertIn("not an evaluation run", result["error"])
+        read_trajectory.assert_not_called()
+
+    def test_legacy_evaluation_run_name_is_classified_as_evaluation(self):
+        run = {"name": "evaluation-ppo-working_weekday", "tags": {}}
+        self.assertEqual(mvp._run_type(run), "evaluation")
+
+
+class TestPolicyDemo(unittest.TestCase):
+    def test_unavailable_policy_returns_service_unavailable(self):
+        from rl_agent.interface.policy_registry import PolicyUnavailableError
+
+        registry = MagicMock()
+        registry.policy.side_effect = PolicyUnavailableError("checkpoint missing")
+        with patch.object(mvp, "_policy_registry", return_value=registry):
+            code, response = mvp.policy_demo_run({
+                "policyVersion": "ppo-training-002",
+                "scenario": "working_weekday",
+            })
+
+        self.assertEqual(code, 503)
+        self.assertEqual(response["error"], "checkpoint missing")
+
+    def test_policy_demo_returns_requested_page(self):
+        policy = MagicMock()
+        registry = MagicMock()
+        registry.policy.return_value = policy
+        env = MagicMock()
+        env.config.max_episode_steps = 5
+        steps = [{"step": index} for index in range(5)]
+        scorecard = MagicMock()
+        scorecard.as_dict.return_value = {"energy_kwh": 12.5}
+        result = SimpleNamespace(decision_trace=steps, scorecard=scorecard)
+
+        with (
+            patch.object(mvp, "_policy_registry", return_value=registry),
+            patch(
+                "evaluation.runner.run_evaluation",
+                return_value=result,
+            ) as run_evaluation,
+            patch(
+                "rl_agent.train.offline_environment.create_environment",
+                return_value=env,
+            ) as create_environment,
+        ):
+            code, response = mvp.policy_demo_run({
+                "policyVersion": "rule-based-baseline-v1",
+                "scenario": "weekend",
+                "seed": 7,
+                "from": 2,
+                "count": 2,
+                "startDate": "2026-02-01",
+            })
+
+        self.assertEqual(code, 200)
+        self.assertEqual(response["schemaVersion"], "evaluation-trajectory-v1")
+        self.assertEqual(response["steps"], steps[2:4])
+        self.assertEqual(response["fromStep"], 2)
+        self.assertEqual(response["nextStep"], 4)
+        self.assertFalse(response["done"])
+        self.assertEqual(response["scorecard"], {"energy_kwh": 12.5})
+        create_environment.assert_called_once()
+        self.assertEqual(create_environment.call_args.kwargs["profile"], "weekend")
+        self.assertEqual(run_evaluation.call_args.kwargs["max_steps"], 5)
+        env.close.assert_called_once()
+
+    def test_policy_demo_rejects_unknown_scenario_before_loading_policy(self):
+        with patch.object(mvp, "_policy_registry") as registry:
+            code, response = mvp.policy_demo_run({
+                "policyVersion": "rule-based-baseline-v1",
+                "scenario": "unknown",
+            })
+
+        self.assertEqual(code, 404)
+        self.assertIn("unknown policy-demo scenario", response["error"])
+        registry.assert_not_called()
+
+
+class TestMetricHistory(unittest.TestCase):
+    def test_sqlite_history_downsamples_in_buckets(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "mlflow.db"
+            with sqlite3.connect(db_path) as connection:
+                connection.execute("CREATE TABLE runs (run_uuid TEXT)")
+                connection.execute(
+                    """
+                    CREATE TABLE metrics (
+                        key TEXT,
+                        value REAL,
+                        step INTEGER,
+                        timestamp INTEGER,
+                        run_uuid TEXT
+                    )
+                    """
+                )
+                connection.execute(
+                    "INSERT INTO runs (run_uuid) VALUES (?)",
+                    ("training-001",),
+                )
+                connection.executemany(
+                    "INSERT INTO metrics VALUES (?, ?, ?, ?, ?)",
+                    [
+                        ("train/value_loss", float(step), step, step * 1000, "training-001")
+                        for step in range(10)
+                    ],
+                )
+
+            with patch.object(mvp, "MLFLOW_DB_PATH", str(db_path)):
+                history = mvp._history_via_sqlite("training-001", max_points=2)
+
+        points = history["train/value_loss"]
+        self.assertEqual(len(points), 2)
+        self.assertEqual(
+            [(point["step"], point["value"]) for point in points],
+            [(4, 2.0), (9, 7.0)],
+        )
 
 
 if __name__ == "__main__":

@@ -7,7 +7,10 @@
       "command": "${workspaceFolder}/.venv/bin/python",
       "args": ["mvp_api.py"],
       "options": {
-        "cwd": "${workspaceFolder}/Backend/API"
+        "cwd": "${workspaceFolder}/Backend/API",
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}"
+        }
       },
       "isBackground": true,
       "problemMatcher": {
@@ -58,6 +61,54 @@
       "label": "Run Frontend + Backend",
       "dependsOn": ["Backend: dev", "Frontend: dev"],
       "dependsOrder": "parallel",
+      "problemMatcher": []
+    },
+    {
+      "label": "RL Agent: Train",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": [
+        "-m",
+        "rl_agent.train.cli",
+        "--config",
+        "configs/ppo_training.yaml",
+        "--env-factory",
+        "rl_agent.train.offline_environment:create_environment",
+        "--final-model",
+        "reports/ppo_training_003.zip",
+        "--run-name",
+        "ppo-training-003"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/Backend/RL_Agent"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "RL Agent: Evaluate",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": ["-m", "evaluation.runner"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}/Backend/RL_Agent:${workspaceFolder}"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "RL Agent: Train and Evaluate",
+      "dependsOn": ["RL Agent: Train", "RL Agent: Evaluate"],
+      "dependsOrder": "sequence",
       "problemMatcher": []
     }
   ]

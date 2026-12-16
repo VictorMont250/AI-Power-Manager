@@ -16,9 +16,18 @@ Hand-computed expectations:
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(
+    0,
+    str(Path(__file__).resolve().parents[2] / "Backend" / "RL_Agent"),
+)
 
+import evaluation.runner as runner  # noqa: E402
 from evaluation.runner import (  # noqa: E402
     baseline_policy,
     log_to_mlflow,
@@ -26,12 +35,22 @@ from evaluation.runner import (  # noqa: E402
     run_evaluation,
     translate_step,
 )
+from rl_agent.interface import policy_registry  # noqa: E402
+from rl_agent.train import offline_environment  # noqa: E402
 
 
 def make_house_state(living_hvac="heat", bedroom_hvac="off"):
     return {
         "schemaVersion": "house-state-v1",
+        "simulation": {
+            "step": 0,
+            "timestamp": "2026-01-15T07:00:00+00:00",
+            "timeZone": "UTC",
+            "timeStepMinutes": 15,
+            "outdoorTempC": 5.0,
+        },
         "electricity": {"pricePerKwh": 0.2, "currency": "CAD"},
+        "household": {"anyoneHome": True},
         "rooms": {
             "living": {"occupied": True, "indoorTempC": 19.0,
                        "lightOn": True,
@@ -52,6 +71,27 @@ def make_info():
         "variable_electricity_cost_cad": 0.1,
         "reward_components": {"comfort": -0.1, "light": 0.0,
                               "energy_cost": -0.02, "cycling": 0.0},
+        "translated_command": SimpleNamespace(
+            requested_state={
+                "living": {
+                    "lightOn": True,
+                    "hvacMode": "heat",
+                    "targetC": 21.0,
+                },
+                "bedroom": {
+                    "lightOn": True,
+                    "hvacMode": "off",
+                },
+            },
+            commands=[
+                {
+                    "type": "set_hvac",
+                    "room": "living",
+                    "mode": "heat",
+                    "targetC": 21.0,
+                },
+            ],
+        ),
     }
 
 
@@ -157,6 +197,50 @@ def test_run_baseline_hand_computed():
     assert card.hvac_switching_starts == 1
     assert abs(card.total_reward - (-1.17)) < 1e-9
     assert abs(result.reward_components_total["comfort"] - (-0.4)) < 1e-9
+    assert len(result.decision_trace) == 4
+    first_step = result.decision_trace[0]
+    assert first_step["decision"]["rawAction"] == [1, 1, 10, 1, 0, 4]
+    assert first_step["decision"]["commands"][0]["room"] == "living"
+    assert first_step["state"]["schemaVersion"] == "house-state-v1"
+    assert first_step["nextState"]["schemaVersion"] == "house-state-v1"
+    assert first_step["outcome"]["energyKwh"] == 0.5
+
+
+def test_log_to_mlflow_saves_the_trajectory_artifact():
+    result = run_evaluation(
+        FakeEnv(), baseline_policy(FakeBaseline()),
+        policy_version="rule-based-baseline-v1",
+        scenario="working_weekday", max_steps=2,
+    )
+    run_context = MagicMock()
+    run_context.__enter__.return_value.info.run_id = "evaluation-run-id"
+    mlflow = SimpleNamespace(
+        set_tracking_uri=MagicMock(),
+        set_experiment=MagicMock(),
+        start_run=MagicMock(return_value=run_context),
+        set_tags=MagicMock(),
+        log_metrics=MagicMock(),
+        log_dict=MagicMock(),
+    )
+
+    with patch.dict(sys.modules, {"mlflow": mlflow}):
+        run_id = log_to_mlflow(result)
+
+    logged = {
+        call.args[1]: call.args[0]
+        for call in mlflow.log_dict.call_args_list
+    }
+    assert run_id == "evaluation-run-id"
+    assert logged["trajectory.json"]["schemaVersion"] == "evaluation-trajectory-v1"
+    assert len(logged["trajectory.json"]["steps"]) == 2
+    mlflow.set_tags.assert_called_once()
+    assert mlflow.set_tags.call_args.args[0]["trajectorySteps"] == "2"
+    trajectory_metrics = [
+        call
+        for call in mlflow.log_metrics.call_args_list
+        if "traj_energy_kwh" in call.args[0]
+    ]
+    assert [call.kwargs["step"] for call in trajectory_metrics] == [0, 1]
 
 
 def test_run_ppo_asleep_auto_read():
@@ -171,38 +255,96 @@ def test_run_ppo_asleep_auto_read():
     assert abs(result.scorecard.discomfort_below_c_hours - 1.0) < 1e-9
 
 
-def test_log_to_mlflow_logs_trajectory(monkeypatch=None):
-    import types
-    calls = {"metrics": [], "dicts": {}, "tags": {}}
-    fake = types.ModuleType("mlflow")
-    fake.set_tracking_uri = lambda uri: None
-    fake.set_experiment = lambda name: None
-    class Run:
-        class info:
-            run_id = "test-run-id"
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-    fake.start_run = lambda run_name=None: Run()
-    fake.set_tags = lambda tags: calls["tags"].update(tags)
-    fake.set_tag = lambda k, v: calls["tags"].__setitem__(k, v)
-    fake.log_metrics = lambda metrics, step=None: calls["metrics"].append((step, metrics))
-    fake.log_dict = lambda obj, name: calls["dicts"].__setitem__(name, obj)
-    sys.modules["mlflow"] = fake
-    try:
-        result = run_evaluation(
-            FakeEnv(), baseline_policy(FakeBaseline()),
-            policy_version="rule-based-baseline-v1",
-            scenario="working_weekday", max_steps=4,
-            asleep_provider=asleep,
-        )
-        assert log_to_mlflow(result) == "test-run-id"
-    finally:
-        del sys.modules["mlflow"]
-    traj_steps = [step for step, m in calls["metrics"] if "traj_energy_kwh" in m]
-    assert traj_steps == [0, 1, 2, 3]
-    assert calls["tags"]["trajectorySteps"] == "4"
-    assert len(calls["dicts"]["trajectory.json"]["steps"]) == 4
-    assert "scorecard.json" in calls["dicts"]
+@pytest.mark.parametrize(
+    ("available_versions", "expected_versions", "unavailable_versions"),
+    [
+        (
+            (),
+            (policy_registry.BASELINE_POLICY_VERSION,),
+            (
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.SECOND_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
+        ),
+        (
+            (policy_registry.PREVIOUS_PPO_POLICY_VERSION,),
+            (
+                policy_registry.BASELINE_POLICY_VERSION,
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+            ),
+            (
+                policy_registry.SECOND_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
+        ),
+        (
+            (
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.SECOND_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
+            (
+                policy_registry.BASELINE_POLICY_VERSION,
+                policy_registry.PREVIOUS_PPO_POLICY_VERSION,
+                policy_registry.SECOND_PPO_POLICY_VERSION,
+                policy_registry.PPO_POLICY_VERSION,
+            ),
+            (),
+        ),
+    ],
+)
+def test_main_evaluates_baseline_and_available_ppo_releases(
+    monkeypatch,
+    capsys,
+    available_versions,
+    expected_versions,
+    unavailable_versions,
+):
+    registry = SimpleNamespace(
+        agents={version: object() for version in available_versions},
+        ppo_errors={
+            version: f"checkpoint missing for {version}"
+            for version in unavailable_versions
+        },
+        policy=lambda version: version,
+    )
+    monkeypatch.setattr(
+        policy_registry,
+        "EvaluationPolicyRegistry",
+        lambda _model_path: registry,
+    )
+    monkeypatch.setattr(
+        offline_environment,
+        "create_environment",
+        lambda: object(),
+    )
+    run_evaluation_mock = MagicMock(
+        return_value=SimpleNamespace(as_dict=lambda: {}),
+    )
+    monkeypatch.setattr(
+        runner,
+        "run_evaluation",
+        run_evaluation_mock,
+    )
+    log_to_mlflow_mock = MagicMock(return_value="evaluation-run-id")
+    monkeypatch.setattr(runner, "log_to_mlflow", log_to_mlflow_mock)
+
+    runner.main()
+
+    evaluated_versions = tuple(
+        call.kwargs["policy_version"]
+        for call in run_evaluation_mock.call_args_list
+    )
+    assert evaluated_versions == expected_versions
+    assert all(
+        call.kwargs["scenario"] == "working_weekday"
+        for call in run_evaluation_mock.call_args_list
+    )
+    output = capsys.readouterr().out
+    for version in unavailable_versions:
+        assert f"{version}: checkpoint missing for {version}; skipped." in output
+    assert log_to_mlflow_mock.call_count == len(expected_versions)
 
 
 if __name__ == "__main__":
@@ -211,5 +353,5 @@ if __name__ == "__main__":
     test_translate_step_missing_energy_raises()
     test_run_baseline_hand_computed()
     test_run_ppo_asleep_auto_read()
-    test_log_to_mlflow_logs_trajectory()
-    print("all 6 runner tests passed")
+    test_log_to_mlflow_saves_the_trajectory_artifact()
+    print("six runner smoke checks passed")

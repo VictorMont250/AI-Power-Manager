@@ -21,6 +21,9 @@ type BackendRun = {
 };
 
 type BackendHistory = Record<string, { step: number; value: number; timestamp: string | null }[]>;
+type BackendTrajectoryResult =
+  | { found: true; trajectory: unknown }
+  | { found: false; error: string };
 
 const STATUS: Record<string, RunStatus> = {
   SCHEDULED: "pending",
@@ -49,7 +52,7 @@ export function toRun(b: BackendRun): Run {
     createdAt: b.startTime ?? new Date(0).toISOString(),
     startedAt: b.startTime ?? undefined,
     completedAt: b.endTime ?? undefined,
-    // Evaluation runs tag the policy. Training runs are named after it ("ppo-training-001").
+    // Evaluation runs tag the policy. Training runs use the corresponding release name.
     policyVersion: b.tags.policyVersion ?? b.name ?? undefined,
     scenarioId: b.tags.scenario,
     stopReason: b.tags.stopReason as RunStopReason | undefined,
@@ -107,4 +110,33 @@ export async function fetchBackendMetrics(runId: string): Promise<RunMetrics | n
     metrics,
     params: json.run.params,
   });
+}
+
+export async function fetchBackendTrajectory(
+  runId: string,
+  fromStep: number,
+  count: number,
+): Promise<BackendTrajectoryResult> {
+  const query = new URLSearchParams({
+    runId,
+    from: String(fromStep),
+    count: String(count),
+  });
+  const { status, json } = await get<unknown>(
+    `/api/mvp/runs/trajectory?${query.toString()}`,
+  );
+  if (status === 404) {
+    const detail =
+      typeof json === "object" &&
+      json !== null &&
+      "error" in json &&
+      typeof json.error === "string"
+        ? json.error
+        : `no evaluation trajectory for run '${runId}'`;
+    return { found: false, error: detail };
+  }
+  if (status !== 200) {
+    throw new Error(`backend returned ${status} for trajectory ${runId}`);
+  }
+  return { found: true, trajectory: json };
 }

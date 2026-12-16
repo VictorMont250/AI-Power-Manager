@@ -16,6 +16,7 @@ htmlcov/
 .ruff_cache/
 *.egg-info/
 mlflow.db
+/Backend/RL_Agent/reports/checkpoints/
 
 .DS_Store
 

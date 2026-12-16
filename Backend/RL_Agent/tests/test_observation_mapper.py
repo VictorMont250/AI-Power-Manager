@@ -6,12 +6,12 @@ from typing import Any
 import numpy as np
 import pytest
 
-from src.env.observation_mapper import (
+from rl_agent.env.observation_mapper import (
     CONTINUOUS_FEATURES,
     FEATURE_ORDER,
     ObservationMapper,
 )
-from src.env.smart_home_env import SmartHomeEnv
+from rl_agent.env.smart_home_env import SmartHomeEnv
 
 State = dict[str, Any]
 StateMutator = Callable[[State], None]

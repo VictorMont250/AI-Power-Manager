@@ -10,14 +10,14 @@ import pytest
 from gymnasium import spaces
 from stable_baselines3.common.callbacks import CheckpointCallback
 
-from src.train import TrainingBlockedError
-from src.train.callbacks import EpisodeMetricsCallback
-from src.train.cli import main
-from src.train.offline_environment import create_environment
-from src.train.pipeline import PPOTrainingPipeline
-from src.train.ppo_config import PPOConfig_from_mapping, load_ppo_config
-from src.train.mlflow_tracking import MLflowRun
-from src.env.smart_home_env import SmartHomeEnv
+from rl_agent.train import TrainingBlockedError
+from rl_agent.train.callbacks import EpisodeMetricsCallback
+from rl_agent.train.cli import main
+from rl_agent.train.offline_environment import create_environment
+from rl_agent.train.pipeline import PPOTrainingPipeline
+from rl_agent.train.ppo_config import PPOConfig_from_mapping, load_ppo_config
+from rl_agent.train.mlflow_tracking import MLflowRun
+from rl_agent.env.smart_home_env import SmartHomeEnv
 
 
 class TinyMultiDiscreteEnv(gym.Env[np.ndarray, np.ndarray]):
@@ -61,7 +61,8 @@ def _config_mapping(*, approved: bool, total_timesteps: int | None) -> dict[str,
         "ppo": {
             "learning_rate": 0.0003,
             "n_steps": 64,
-            "batch_size": 64,
+            "batch_size": 40,
+            "n_envs": 5,
             "n_epochs": 2,
             "gamma": 0.99,
             "gae_lambda": 0.95,
@@ -162,7 +163,7 @@ def test_cli_runs_only_an_explicit_approved_configuration(
     )
     captured: dict[str, Any] = {}
 
-    monkeypatch.setattr("src.train.cli.MLflowRun", _FakeMLflowRun)
+    monkeypatch.setattr("rl_agent.train.cli.MLflowRun", _FakeMLflowRun)
 
     def fake_train(
         self: PPOTrainingPipeline,
@@ -190,7 +191,7 @@ def test_cli_runs_only_an_explicit_approved_configuration(
             "--config",
             str(config_path),
             "--env-factory",
-            "src.train.offline_environment:create_environment",
+            "rl_agent.train.offline_environment:create_environment",
             "--total-timesteps",
             "3000",
             "--final-model",
@@ -203,13 +204,15 @@ def test_cli_runs_only_an_explicit_approved_configuration(
     assert result == 0
     assert captured["total_timesteps"] == 3000
     assert captured["final_model"] == final_model
-    assert isinstance(captured["environment"].env, SmartHomeEnv)
+    assert captured["environment"].num_envs == 5
+    assert isinstance(captured["environment"].envs[0].env, SmartHomeEnv)
     callbacks = captured["callbacks"]
     assert len(callbacks) == 2
     assert isinstance(callbacks[0], CheckpointCallback)
     assert isinstance(callbacks[1], EpisodeMetricsCallback)
     assert _FakeMLflowRun.instances[-1].config.mlflow.run_name == "smoke-test"
     assert _FakeMLflowRun.instances[-1].params["ppo.total_timesteps"] == 3000
+    assert _FakeMLflowRun.instances[-1].params["ppo.n_envs"] == 5
     assert _FakeMLflowRun.instances[-1].params["final_model"] == (
         final_model.with_suffix(".zip")
     )
@@ -222,7 +225,7 @@ def test_cli_does_not_log_stop_reason_before_timestep_target(
 ) -> None:
     config_path = tmp_path / "ppo.yaml"
     _write_config(config_path, approved=True, total_timesteps=3000)
-    monkeypatch.setattr("src.train.cli.MLflowRun", _FakeMLflowRun)
+    monkeypatch.setattr("rl_agent.train.cli.MLflowRun", _FakeMLflowRun)
     monkeypatch.setattr(
         PPOTrainingPipeline,
         "train",
@@ -241,7 +244,7 @@ def test_cli_does_not_log_stop_reason_before_timestep_target(
             "--config",
             str(config_path),
             "--env-factory",
-            "src.train.offline_environment:create_environment",
+            "rl_agent.train.offline_environment:create_environment",
             "--final-model",
             str(tmp_path / "final_model"),
         ]
@@ -267,7 +270,7 @@ def test_cli_blocks_unapproved_configuration_before_loading_factory(
         raise AssertionError("Factory must not load for an unapproved run")
 
     monkeypatch.setattr(
-        "src.train.cli._load_environment_factory",
+        "rl_agent.train.cli._load_environment_factory",
         unexpected_factory,
     )
 
@@ -300,7 +303,7 @@ def test_cli_blocks_missing_finite_timestep(
         raise AssertionError("Factory must not load without finite timesteps")
 
     monkeypatch.setattr(
-        "src.train.cli._load_environment_factory",
+        "rl_agent.train.cli._load_environment_factory",
         unexpected_factory,
     )
 
@@ -337,7 +340,7 @@ def test_cli_reports_documented_install_when_simulator_is_missing(
         return import_module(name)
 
     monkeypatch.setattr(
-        "src.train.cli.import_module",
+        "rl_agent.train.cli.import_module",
         missing_simulator,
     )
 
@@ -347,7 +350,7 @@ def test_cli_reports_documented_install_when_simulator_is_missing(
                 "--config",
                 str(config_path),
                 "--env-factory",
-                "src.train.offline_environment:create_environment",
+                "rl_agent.train.offline_environment:create_environment",
                 "--final-model",
                 str(tmp_path / "final_model"),
             ]
@@ -364,6 +367,7 @@ def test_config_helpers_support_explicit_timestep_and_mlflow_params() -> None:
     )
 
     assert updated.total_timesteps == 3000
+    assert updated.mlflow_params()["ppo.n_envs"] == 5
     assert updated.mlflow.run_name == "smoke-test"
     assert updated.mlflow_params()["ppo.total_timesteps"] == 3000
 
@@ -384,19 +388,19 @@ def test_mlflow_run_logs_frontend_metadata_and_stop_reason_before_finalization(
     )
     logged_tags: list[dict[str, str]] = []
     events: list[str] = []
-    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_tracking_uri", lambda uri: None)
-    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_experiment", lambda name: None)
-    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.start_run", lambda **kwargs: object())
+    monkeypatch.setattr("rl_agent.train.mlflow_tracking.mlflow.set_tracking_uri", lambda uri: None)
+    monkeypatch.setattr("rl_agent.train.mlflow_tracking.mlflow.set_experiment", lambda name: None)
+    monkeypatch.setattr("rl_agent.train.mlflow_tracking.mlflow.start_run", lambda **kwargs: object())
     monkeypatch.setattr(
-        "src.train.mlflow_tracking.mlflow.set_tags",
+        "rl_agent.train.mlflow_tracking.mlflow.set_tags",
         lambda tags: (logged_tags.append(dict(tags)), events.append("tags")),
     )
     monkeypatch.setattr(
-        "src.train.mlflow_tracking.mlflow.set_tag",
+        "rl_agent.train.mlflow_tracking.mlflow.set_tag",
         lambda key, value: (logged_tags.append({key: value}), events.append(key)),
     )
     monkeypatch.setattr(
-        "src.train.mlflow_tracking.mlflow.end_run",
+        "rl_agent.train.mlflow_tracking.mlflow.end_run",
         lambda status: events.append(f"end:{status}"),
     )
 
@@ -421,14 +425,14 @@ def test_mlflow_run_omits_unconfigured_optional_tags(
         deepcopy(_config_mapping(approved=True, total_timesteps=3000))
     )
     logged_tags: list[dict[str, str]] = []
-    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_tracking_uri", lambda uri: None)
-    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.set_experiment", lambda name: None)
-    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.start_run", lambda **kwargs: object())
+    monkeypatch.setattr("rl_agent.train.mlflow_tracking.mlflow.set_tracking_uri", lambda uri: None)
+    monkeypatch.setattr("rl_agent.train.mlflow_tracking.mlflow.set_experiment", lambda name: None)
+    monkeypatch.setattr("rl_agent.train.mlflow_tracking.mlflow.start_run", lambda **kwargs: object())
     monkeypatch.setattr(
-        "src.train.mlflow_tracking.mlflow.set_tags",
+        "rl_agent.train.mlflow_tracking.mlflow.set_tags",
         lambda tags: logged_tags.append(dict(tags)),
     )
-    monkeypatch.setattr("src.train.mlflow_tracking.mlflow.end_run", lambda status: None)
+    monkeypatch.setattr("rl_agent.train.mlflow_tracking.mlflow.end_run", lambda status: None)
 
     with MLflowRun(config):
         pass

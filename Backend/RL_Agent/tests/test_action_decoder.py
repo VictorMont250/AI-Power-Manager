@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.decode.action_decoder import RawAction, decode_action
+from rl_agent.decode.action_decoder import RawAction, decode_action
 
 
 def _room(light_on: bool, mode: str, target_c: float | None) -> dict[str, object]:
@@ -35,7 +35,7 @@ def test_decodes_controls_and_emits_only_changed_commands() -> None:
     assert decoded.raw_action == (1, 1, 18, 0, 0, 24)
     assert decoded.requested_state == {
         "living": {"lightOn": True, "hvacMode": "heat", "targetC": 25.0},
-        "bedroom": {"lightOn": False, "hvacMode": "off", "targetC": None},
+        "bedroom": {"lightOn": False, "hvacMode": "off"},
     }
     assert decoded.commands == [
         {"type": "set_light", "room": "living", "on": True},
@@ -74,8 +74,11 @@ def test_decodes_each_hvac_mode(mode_index: int, expected_mode: str) -> None:
     )
 
     assert decoded.requested_state["living"]["hvacMode"] == expected_mode
-    expected_target = None if expected_mode == "off" else 16.0
-    assert decoded.requested_state["living"]["targetC"] == expected_target
+    requested_room = decoded.requested_state["living"]
+    if expected_mode == "off":
+        assert "targetC" not in requested_room
+    else:
+        assert requested_room["targetC"] == 16.0
 
 
 @pytest.mark.parametrize(
@@ -100,8 +103,8 @@ def test_off_mode_ignores_setpoint_and_emits_no_change_for_current_off_mode() ->
     decoded_high = decode_action([0, 0, 24, 0, 0, 24], current_state)
 
     assert decoded_low.requested_state == decoded_high.requested_state
-    assert decoded_low.requested_state["living"]["targetC"] is None
-    assert decoded_high.requested_state["bedroom"]["targetC"] is None
+    assert "targetC" not in decoded_low.requested_state["living"]
+    assert "targetC" not in decoded_high.requested_state["bedroom"]
     assert decoded_low.commands == []
     assert decoded_high.commands == []
 

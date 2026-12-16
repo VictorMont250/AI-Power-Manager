@@ -26,6 +26,11 @@ export default function PolicyList() {
         <Panel key={policy.policyVersion} title={policy.label}>
           <p className="text-sm text-muted">{policy.policyVersion}</p>
           <p className="mt-3 text-sm">{policy.description}</p>
+          {policy.available === false && (
+            <p className="mt-2 text-sm text-bad">
+              Unavailable: {policy.unavailableReason ?? "model could not be loaded"}
+            </p>
+          )}
         </Panel>
       ))}
     </div>

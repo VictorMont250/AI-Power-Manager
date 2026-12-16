@@ -14,7 +14,10 @@ const MOCK: ScenarioList = {
 export async function GET() {
   if (!BACKEND_URL) return NextResponse.json(MOCK);
   try {
-    const response = await fetch(`${BACKEND_URL}/api/mvp/scenarios`, { cache: "no-store" });
+    const response = await fetch(
+      `${BACKEND_URL}/api/mvp/policy-demo/scenarios`,
+      { cache: "no-store" },
+    );
     if (!response.ok) throw new Error(`backend returned ${response.status}`);
     const json = (await response.json()) as { scenarios: ScenarioList["scenarios"] };
     return NextResponse.json({ scenarios: json.scenarios } satisfies ScenarioList);

@@ -76,7 +76,7 @@ complete desired control state; `commands` contains only the changes.
   "deterministic": true,
   "requestedState": {
     "living": { "lightOn": false, "hvacMode": "heat", "targetC": 19 },
-    "bedroom": { "lightOn": true, "hvacMode": "heat", "targetC": 20 }
+    "bedroom": { "lightOn": true, "hvacMode": "off" }
   },
   "commands": [
     { "type": "set_hvac", "room": "bedroom", "mode": "heat", "targetC": 20 }
@@ -88,7 +88,8 @@ complete desired control state; `commands` contains only the changes.
   `set_hvac` {type, room, mode, targetC}; an empty `commands` list means
   no device changes are needed
 - `room` is `living` or `bedroom`; `mode` is off / heat / cool / auto;
-  `targetC` inside 16-28 C
+  active modes require `targetC` from 16-28 C in 0.5 C increments; `off`
+  omits it from both the command and `requestedState`
 - The raw PPO action is saved with the decision, for debugging
 - Invalid commands are rejected and recorded - never silently fixed -
   and count in the reward (invalid penalty, weight 1.0)

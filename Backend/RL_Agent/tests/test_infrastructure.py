@@ -9,14 +9,14 @@ import pytest
 @pytest.mark.parametrize(
     "package_name",
     (
-        "src",
-        "src.schemas",
-        "src.env",
-        "src.decode",
-        "src.baseline",
-        "src.train",
-        "src.eval",
-        "src.release",
+        "rl_agent",
+        "rl_agent.schemas",
+        "rl_agent.env",
+        "rl_agent.decode",
+        "rl_agent.baseline",
+        "rl_agent.train",
+        "rl_agent.interface",
+        "rl_agent.reward",
     ),
 )
 def test_source_packages_are_importable(package_name: str) -> None:

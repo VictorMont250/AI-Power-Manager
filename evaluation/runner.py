@@ -4,7 +4,11 @@ Runs one policy through the simulator environment, records a trajectory
 in scorecard-v1 input format, computes the scorecard, and logs the run
 to the shared local MLflow database.
 
-Loop (identical for both policies, so the comparison is fair):
+The policy registry shared with the backend demo provides all policies.
+When run as a module, the CLI evaluates the rule baseline and every available
+versioned PPO release using the same scenario and seed.
+Each run gets an environment configured with the selected approved profile,
+initial timestamp, and the settings in the training environment config.
 
     env = create_environment()                 # Backend/RL_Agent
     obs, info = env.reset(seed=42)
@@ -19,10 +23,9 @@ Loop (identical for both policies, so the comparison is fair):
 Policy adapters
 ---------------
 - Baseline: ``RuleBasedBaseline.predict(observation, deterministic=True)``
-  returns ``(action, None)``; needs normalization means/stds mappings
-  over CONTINUOUS_FEATURES (identity stats match create_environment).
-- PPO: ``SmartHomeAgent.predict(house_state)["rawAction"]``
-  (house-state-v1 dict in, agent-command-v1 dict out; PR #24).
+  returns ``(action, None)``.
+- PPO: ``SmartHomeAgent.predict(house_state)["rawAction"]``; the agent maps
+  house-state-v1 to the trained observation schema and decodes the action.
 
 Translation (verified against main Dec 12, 2026)
 ------------------------------------------------
@@ -37,11 +40,9 @@ sleeping comfort band.
 Known gaps (documented, never hidden):
 1. hvac mode "auto" is not a scorecard-v1 mode; recorded as "fan"
    placeholder for switching counts and counted in auto_hvac_steps.
-2. create_environment() hardcodes working_weekday, 15-minute steps,
-   max 100 steps. Canonical scenarios S1-S6 are not wired to the
-   simulator yet; ``scenario`` is a logging label. 100 x 15 min = 25 h;
-   a true week at 15-minute steps is 672 steps.
-3. Identity normalization stats; no VecNormalize artifact in PR #24.
+2. The policy demo uses fixed simulator weather and tariff; changing
+   ``startDate`` changes the initial timestamp, not those inputs.
+3. Identity normalization stats; no VecNormalize artifact is saved.
 4. Scorecard JSON artifact is best-effort: a shared mlflow.db may
    store artifact paths from another machine. Metrics/tags still log.
 
@@ -54,13 +55,18 @@ policyVersion, scenario; scorecard metrics logged unfiltered. Trajectory is logg
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+import os
+from dataclasses import asdict, dataclass, field, is_dataclass
+from datetime import date, datetime
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from evaluation.scorecard import Scorecard, compute_scorecard
 
 DEFAULT_SEED = 42
-DEFAULT_TRACKING_URI = "sqlite:///Backend/RL_Agent/reports/mlflow.db"
+DEFAULT_TRACKING_URI = "sqlite:///" + os.environ.get(
+    "MLFLOW_DB_PATH",
+    "Backend/RL_Agent/reports/mlflow.db",
+)
 DEFAULT_EXPERIMENT = "smart-home-rl-offline"
 
 _HVAC_SCORECARD_MODES = {"off", "heat", "cool", "fan"}
@@ -80,6 +86,7 @@ class EvaluationResult:
     stop_reason: str  # "max_steps" | "terminated" | "truncated"
     mlflow_run_id: Optional[str] = None
     reward_components_total: dict[str, float] = field(default_factory=dict)
+    decision_trace: list[dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -93,6 +100,25 @@ class EvaluationResult:
             "mlflow_run_id": self.mlflow_run_id,
             "reward_components_total": self.reward_components_total,
         }
+
+
+def _jsonable(value: Any) -> Any:
+    """Convert simulator and NumPy values into JSON-compatible values."""
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if is_dataclass(value) and not isinstance(value, type):
+        return _jsonable(asdict(value))
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if hasattr(value, "tolist"):
+        return _jsonable(value.tolist())
+    if hasattr(value, "item"):
+        return _jsonable(value.item())
+    if hasattr(value, "__dict__"):
+        return _jsonable(vars(value))
+    return value
 
 
 def _occupancy(room: Mapping[str, Any], asleep: Optional[bool]) -> str:
@@ -231,9 +257,12 @@ def run_evaluation(
     stop_reason = "max_steps"
     reward_components_total: dict[str, float] = {}
 
+    decision_trace: list[dict[str, Any]] = []
     for step_index in range(max_steps):
-        raw_action = policy(observation, house_state)
-        observation, _reward, terminated, truncated, info = env.step(raw_action)
+        policy_observation = observation
+        policy_state = house_state
+        raw_action = policy(policy_observation, policy_state)
+        observation, reward, terminated, truncated, info = env.step(raw_action)
         house_state = _house_state(env)
         asleep_by_room = (
             asleep_provider() if asleep_provider else _asleep_by_room(env)
@@ -248,6 +277,47 @@ def run_evaluation(
             record["raw_action"] = str(raw_action)
         trajectory.append(record)
         auto_hvac_steps += auto_count
+        translated = info.get("translated_command")
+        if translated is None:
+            raise ValueError(
+                "evaluation environment did not report translated_command; "
+                "cannot save a replayable decision trace"
+            )
+        requested_state = getattr(translated, "requested_state", None)
+        commands = getattr(translated, "commands", None)
+        if requested_state is None or commands is None:
+            raise ValueError(
+                "evaluation environment returned an incomplete translated_command"
+            )
+        decision_trace.append(
+            {
+                "step": step_index,
+                "observation": _jsonable(policy_observation),
+                "state": _jsonable(policy_state),
+                "decision": {
+                    "schemaVersion": "policy-decision-v1",
+                    "policyVersion": policy_version,
+                    "observationSchemaVersion": policy_state.get(
+                        "schemaVersion"
+                    ),
+                    "deterministic": True,
+                    "rawAction": _jsonable(raw_action),
+                    "requestedState": _jsonable(requested_state),
+                    "commands": _jsonable(commands),
+                },
+                "validation": {"status": "ok", "errors": []},
+                "nextState": _jsonable(house_state),
+                "outcome": {
+                    "reward": float(reward),
+                    "energyKwh": record["energy_kwh"],
+                    "energyCostCad": record.get("energy_cost_cad"),
+                    "rewardComponents": _jsonable(
+                        info.get("reward_components", {})
+                    ),
+                },
+                "transitionInfo": _jsonable(info),
+            }
+        )
         for key, value in (info.get("reward_components") or {}).items():
             reward_components_total[key] = (
                 reward_components_total.get(key, 0.0) + float(value)
@@ -269,6 +339,7 @@ def run_evaluation(
         auto_hvac_steps=auto_hvac_steps,
         stop_reason=stop_reason,
         reward_components_total=reward_components_total,
+        decision_trace=decision_trace,
     )
 
 
@@ -277,16 +348,15 @@ def log_to_mlflow(
     *,
     tracking_uri: str = DEFAULT_TRACKING_URI,
     experiment_name: str = DEFAULT_EXPERIMENT,
-) -> Optional[str]:
-    """Log one evaluation run to local MLflow. Returns run_id or None.
-
-    None means mlflow is not installed; the caller must report that
-    logging was skipped rather than claim it happened.
-    """
+) -> str:
+    """Log one evaluation run and its scorecard and trajectory to MLflow."""
     try:
         import mlflow
-    except ImportError:
-        return None
+    except ImportError as exc:
+        raise RuntimeError(
+            "MLflow is required to log evaluation runs; install project "
+            "dependencies from Backend/RL_Agent/requirements.txt"
+        ) from exc
 
     mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_experiment(experiment_name)
@@ -299,8 +369,10 @@ def log_to_mlflow(
                 "scenario": result.scenario,
                 "seed": str(result.seed),
                 "stopReason": result.stop_reason,
+                "trajectorySteps": str(len(result.trajectory)),
             }
         )
+        result.mlflow_run_id = run.info.run_id
         card = result.scorecard
         mlflow.log_metrics(
             {
@@ -313,95 +385,97 @@ def log_to_mlflow(
                 "invalid_actions": float(card.invalid_actions),
             }
         )
-        # Trajectory: per-step metrics so the API/frontend metric-history
-        # reader can chart the run, plus the full trajectory artifact
-        # for demo replay. Metric names are stable: traj_*.
         for step, record in enumerate(result.trajectory):
             metrics = {
                 "traj_energy_kwh": float(record["energy_kwh"]),
                 "traj_price_cad_per_kwh": float(
-                    record["electricity_price_cad_per_kwh"]),
+                    record["electricity_price_cad_per_kwh"]
+                ),
             }
             if "energy_cost_cad" in record:
                 metrics["traj_energy_cost_cad"] = float(
-                    record["energy_cost_cad"])
+                    record["energy_cost_cad"]
+                )
             for room_id, room in record["rooms"].items():
                 metrics[f"traj_{room_id}_temp_c"] = float(room["temp_c"])
                 metrics[f"traj_{room_id}_light_on"] = (
-                    1.0 if room["light_on"] else 0.0)
+                    1.0 if room["light_on"] else 0.0
+                )
                 metrics[f"traj_{room_id}_hvac_running"] = (
-                    0.0 if room["hvac_mode"] == "off" else 1.0)
+                    1.0 if room["hvac_running"] else 0.0
+                )
             mlflow.log_metrics(metrics, step=step)
-        mlflow.set_tag("trajectorySteps", str(len(result.trajectory)))
         try:
             mlflow.log_dict(result.as_dict(), "scorecard.json")
+        except Exception as exc:  # artifact path may point at another machine
+            print(f"scorecard artifact not logged: {exc}")
+        try:
             mlflow.log_dict(
                 {
-                    "policy_version": result.policy_version,
+                    "schemaVersion": "evaluation-trajectory-v1",
+                    "policyVersion": result.policy_version,
                     "scenario": result.scenario,
                     "seed": result.seed,
-                    "steps": result.trajectory,
+                    "scorecard": result.scorecard.as_dict(),
+                    "steps": result.decision_trace,
                 },
                 "trajectory.json",
             )
         except Exception as exc:  # artifact path may point at another machine
-            print(f"scorecard/trajectory artifact not logged: {exc}")
+            print(f"trajectory artifact not logged: {exc}")
         result.mlflow_run_id = run.info.run_id
         return run.info.run_id
 
 
 def compare(results: Sequence[EvaluationResult]) -> dict[str, Any]:
-    """Side-by-side summary dict for baseline vs PPO (same scenario/seed)."""
+    """Side-by-side summary for the baseline and PPO releases."""
     return {
         f"{r.policy_version}/{r.scenario}": r.scorecard.as_dict()
         for r in results
     }
 
 
-if __name__ == "__main__":  # pragma: no cover - manual run in repo checkout
-    # Expected run context: repo root, PYTHONPATH=Backend/RL_Agent:.
-    # PR #24 must be merged (or branch checked out) for SmartHomeAgent
-    # and reports/ppo_training.zip.
-    from pathlib import Path
+def main() -> None:
+    from rl_agent.interface.policy_registry import (
+        BASELINE_POLICY_VERSION,
+        DEFAULT_MODEL_PATH,
+        PPO_RELEASES,
+        EvaluationPolicyRegistry,
+    )
+    from rl_agent.train.offline_environment import create_environment
 
-    from src.baseline.rule_based import RuleBasedBaseline
-    from src.env.observation_mapper import CONTINUOUS_FEATURES, ObservationMapper
-    from src.train.offline_environment import create_environment
-
-    # Identity normalization, matching create_environment()'s mapper.
-    means = {name: 0.0 for name in CONTINUOUS_FEATURES}
-    stds = {name: 1.0 for name in CONTINUOUS_FEATURES}
-
+    registry = EvaluationPolicyRegistry(DEFAULT_MODEL_PATH)
     results = []
     baseline_result = run_evaluation(
         create_environment(),
-        baseline_policy(
-            RuleBasedBaseline(normalization_means=means, normalization_stds=stds)
-        ),
-        policy_version="rule-based-baseline-v1",
+        registry.policy(BASELINE_POLICY_VERSION),
+        policy_version=BASELINE_POLICY_VERSION,
         scenario="working_weekday",
     )
     results.append(baseline_result)
 
-    model_path = Path("Backend/RL_Agent/reports/ppo_training.zip")
-    if model_path.is_file():
-        from src.interface.agent import SmartHomeAgent
-
-        agent = SmartHomeAgent(
-            model_path,
-            ObservationMapper(normalization_means=means, normalization_stds=stds),
+    for policy_version, *_ in PPO_RELEASES:
+        if policy_version not in registry.agents:
+            ppo_error = registry.ppo_errors.get(
+                policy_version,
+                "PPO policy is unavailable",
+            )
+            print(f"{policy_version}: {ppo_error}; skipped.")
+            continue
+        results.append(
+            run_evaluation(
+                create_environment(),
+                registry.policy(policy_version),
+                policy_version=policy_version,
+                scenario="working_weekday",
+            )
         )
-        ppo_result = run_evaluation(
-            create_environment(),
-            ppo_policy(agent),
-            policy_version="ppo-training-001",
-            scenario="working_weekday",
-        )
-        results.append(ppo_result)
-    else:
-        print(f"PPO model not found at {model_path}; baseline only.")
 
     for result in results:
         run_id = log_to_mlflow(result)
         print(json.dumps(result.as_dict(), indent=2))
         print(f"mlflow_run_id={run_id}")
+
+
+if __name__ == "__main__":  # pragma: no cover - manual run in repo checkout
+    main()

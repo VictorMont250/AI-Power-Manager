@@ -40,12 +40,14 @@ Browser components  ->  lib/api.ts  ->  /api/* route handlers  ->  backend (or m
 | Endpoint | Used for |
 | --- | --- |
 | `POST /api/mvp/demo/run` | A batch of steps for a scenario, seed and optional start date |
-| `GET /api/mvp/scenarios` | Scenario picker |
-| `GET /api/mvp/policies` | Policy picker and the Policies page |
+| `GET /api/mvp/policy-demo/scenarios` | Scenario picker |
+| `GET /api/mvp/policy-demo/policies` | Policy picker and the Policies page |
+| `POST /api/mvp/policy-demo/run` | A batch from a selected evaluation policy, including PPO |
 | `GET /api/mvp/runs` | Run list (runs-v1). `?runId=<id>&maxPoints=300` returns one run with its metric history |
+| `GET /api/mvp/runs/trajectory?runId=<id>&from=<step>&count=<n>` | A paged, recorded evaluation trajectory; older evaluation runs without `trajectory.json` cannot be replayed |
 | `GET /health` | The status line in the sidebar |
 
-A session id is just `run_<scenario>_<seed>[_<YYYY-MM-DD>]`. It encodes the run, so no server-side session store is needed.
+A session id encodes the selected scenario, policy version, seed, and optional start date, so no server-side session store is needed.
 
 ## Runs and MLflow
 
@@ -56,7 +58,8 @@ The backend reads MLflow and the frontend never talks to MLflow itself. The trai
 - A run is a **training** run unless its `runType` tag says otherwise (or its name starts with "evaluation"). Seed comes from the `seed` tag or the `ppo.seed` param. Policy comes from the `policyVersion` tag, else the run name. Statuses map: SCHEDULED to pending, RUNNING to running, FINISHED to completed, FAILED to failed, KILLED to cancelled.
 - **Training runs** show progress, the reward chart, value loss, reward parts, and the settings. Metrics come from `/api/runs/[runId]/metrics`, which asks the backend for at most 300 points per metric (a full run is about 99 MB, so never ask for all of it). Metric names are in `types/metrics.ts`: `episode/reward`, `train/value_loss`, `reward/comfort|light|cost|cycling`.
 - **Evaluation runs** show a scorecard from the run's `metrics` (total reward, energy kWh, cost, discomfort, lighting waste, HVAC starts, invalid actions).
-- **Every run page** also has a "Watch the house" player. That replay is the demo simulator's rule-based policy for the run's seed. It is not the trained model. The page says so.
+- **Evaluation runs** replay the recorded trajectory from MLflow, including the recorded house states, policy decisions, rewards, and available energy/cost values. Replay fetches steps in pages and does not rerun the policy. Evaluation runs created before trajectory logging was added have no replay artifact.
+- **Training runs** have a "Watch the house" player that reruns the policy version recorded for that training run. The backend maps `ppo-training-001` and `ppo-training-002` to their corresponding local PPO checkpoints; if the run has no version or its checkpoint is unavailable, playback fails explicitly instead of substituting the baseline. This is a new deterministic simulator rollout, not the original training trajectory.
 - If the backend reports the database as missing, the dashboard shows an error that names `MLFLOW_DB_PATH` instead of an empty list.
 
 ## Where things live
@@ -100,10 +103,10 @@ All shapes live in `src/types/simulation.ts` as Zod schemas, and the TypeScript 
 - A **step** is `{ step, state, decision, validation, nextState, outcome }`.
 - `state` is what the policy saw. `nextState` is the house after the decision, and it equals `state` when the decision was rejected. The 3D scene shows `nextState`.
 - `outcome` holds energy by type, cost for the hour and comfort per room. Comfort is `null` for an empty room.
-- Commands are `set_light` and `set_hvac`. Rooms are `living` and `bedroom`. Setpoints run 16 to 28 °C.
+- Commands are `set_light` and `set_hvac`. Rooms are `living` and `bedroom`. Active HVAC modes require `targetC` from 16 to 28 °C in 0.5 °C increments; `off` omits `targetC`.
 - Timestamps are ISO 8601 with an offset. The house time zone is America/Halifax.
 
-Run totals are summed on the frontend from the per-step `outcome`. The backend's own `summary` adds the full fixed monthly charge to every window, so we do not use it, and the UI says the fixed charge is not included.
+Demo run totals are summed on the frontend from the per-step `outcome`. Evaluation replay totals use the recorded per-step energy, cost, and reward; unavailable values are shown as unavailable rather than inferred. The backend's demo `summary` adds the full fixed monthly charge to every window, so we do not use it, and the UI says the fixed charge is not included.
 
 ## The simulator screen
 
@@ -111,7 +114,7 @@ Run totals are summed on the frontend from the per-step `outcome`. The backend's
 
 - **Scene:** `Scene.tsx` (canvas, camera, controls), `House.tsx` (rooms, floors, labels), `Sky.tsx` (sun and background from the timestamp), `RoomLight.tsx`.
 - **Camera:** Tilted is the default and Top-down is a toggle. Switching glides the camera, then hands control back to orbiting.
-- **Speed:** one step is one simulated hour, so speed is hours per second. The picker offers 0.5, 1, 2, 4 and 8 h/s (the list is in `PlayControls.tsx`).
+- **Speed:** playback speed is measured in steps per second. A demo step represents one simulated hour; evaluation replay uses the recorded simulator timestamps and interval.
 - **Clock:** playback time only advances when `tick()` is called, and the render loop calls it every frame.
 - **Panels:** `RoomDetails` (one room at the current hour), `EnergyChart` (with a marker at the current hour), `RunTotals`, `TracePanel` (what the policy saw, asked for, validation, result).
 - **Store reset:** the playback store is global, so `/demo` and `RunPlayer` call `reset()` on the way in or out. Without it, one page shows another page's run.
@@ -140,9 +143,3 @@ Colours are defined once in the `@theme` block in `globals.css` and used as Tail
 - Hooks that read the URL (`usePathname`) must sit inside `<Suspense>`.
 - Anything that fetches at request time (`listRuns()`, `findRun()`) must be awaited inside a component wrapped in `<Suspense>`. Otherwise Next stops with "uncached data during prerendering".
 - Do not change values returned by hooks (the React Compiler lint rule `react-hooks/immutability`). Clone first, as `Occupant.tsx` does with its texture.
-
-## Not built yet
-
-- **Trained model replay:** the player shows the rule-based demo policy, not a PPO checkpoint. The checkpoints are Stable-Baselines3 files and need the backend to run them.
-- **Evaluation trajectories:** the evaluation runner logs only the scorecard metrics, not per-step data, so an evaluation run cannot be replayed exactly.
-- **Command rules:** `targetC` is optional in `types/simulation.ts`. Make it required for `heat`, `cool` and `auto` once Backend and Simulator agree on the command rules.

@@ -4,14 +4,14 @@ from math import cos, pi, sin
 import numpy as np
 import pytest
 
-from src.baseline import (
+from rl_agent.baseline import (
     ACTION_DIMS,
     ACTION_ORDER,
     NormalRoomTargets,
     RuleBasedBaseline,
     RuleBasedBaselineConfig,
 )
-from src.env.observation_mapper import CONTINUOUS_FEATURES, FEATURE_ORDER
+from rl_agent.env.observation_mapper import CONTINUOUS_FEATURES, FEATURE_ORDER
 
 ObservationMutation = Callable[[np.ndarray], np.ndarray]
 

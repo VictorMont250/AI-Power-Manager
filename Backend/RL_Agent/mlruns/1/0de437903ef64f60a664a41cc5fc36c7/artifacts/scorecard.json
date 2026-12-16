@@ -1,0 +1,29 @@
+{
+  "policy_version": "ppo-training-002",
+  "scenario": "working_weekday",
+  "seed": 42,
+  "scorecard": {
+    "version": "scorecard-v1",
+    "steps": 100,
+    "energy_kwh": 1.6401776049206356,
+    "energy_cost_cad": 0.32803552098412714,
+    "discomfort_below_c_hours": 9.846155387951796,
+    "discomfort_above_c_hours": 1.4807119756582026,
+    "discomfort_total_c_hours": 11.326867363609999,
+    "lighting_waste_room_hours": 9.0,
+    "hvac_switching_starts": 12,
+    "invalid_actions": 0,
+    "total_reward": -10.861844338100237
+  },
+  "asleep_known": true,
+  "auto_hvac_steps": 0,
+  "stop_reason": "max_steps",
+  "mlflow_run_id": "0de437903ef64f60a664a41cc5fc36c7",
+  "reward_components_total": {
+    "discomfort_penalty": 0.0,
+    "energy_cost": 0.32803552098412714,
+    "lighting_penalty": 4.0,
+    "equipment_switching_penalty": 13.0,
+    "reward": -2.7484106562952375
+  }
+}

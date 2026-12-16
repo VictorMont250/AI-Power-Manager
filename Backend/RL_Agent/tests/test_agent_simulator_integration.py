@@ -4,12 +4,12 @@
 from pathlib import Path
 from typing import Any
 
-from src.interface import SmartHomeAgent
-from src.env.observation_mapper import (
+from rl_agent.interface import SmartHomeAgent
+from rl_agent.env.observation_mapper import (
     CONTINUOUS_FEATURES,
     ObservationMapper,
 )
-from src.train.offline_environment import create_environment
+from rl_agent.train.offline_environment import create_environment
 
 
 MODEL_PATH = Path("reports/ppo_training.zip")
@@ -67,7 +67,7 @@ def test_agent_commands_update_simulator() -> None:
             assert actual_room["hvac"]["mode"] == requested_room["hvacMode"]
 
             if requested_room["hvacMode"] == "off":
-                assert requested_room["targetC"] is None
+                assert "targetC" not in requested_room
             else:
                 assert (
                     actual_room["hvac"]["targetC"]

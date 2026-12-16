@@ -1,0 +1,29 @@
+{
+  "policy_version": "rule-based-baseline-v1",
+  "scenario": "working_weekday",
+  "seed": 42,
+  "scorecard": {
+    "version": "scorecard-v1",
+    "steps": 100,
+    "energy_kwh": 4.756500053763336,
+    "energy_cost_cad": 0.9513000107526675,
+    "discomfort_below_c_hours": 44.02543791826017,
+    "discomfort_above_c_hours": 0.0,
+    "discomfort_total_c_hours": 44.02543791826017,
+    "lighting_waste_room_hours": 13.0,
+    "hvac_switching_starts": 56,
+    "invalid_actions": 0,
+    "total_reward": -31.598108962355884
+  },
+  "asleep_known": true,
+  "auto_hvac_steps": 0,
+  "stop_reason": "max_steps",
+  "mlflow_run_id": "7c3c4b0069b94277b3db7f250bdbc8d9",
+  "reward_components_total": {
+    "discomfort_penalty": 1.2386781256109571,
+    "energy_cost": 0.9513000107526675,
+    "lighting_penalty": 4.0,
+    "equipment_switching_penalty": 96.0,
+    "reward": -7.7047290660312795
+  }
+}

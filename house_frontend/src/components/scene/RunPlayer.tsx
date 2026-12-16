@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { getScenarios } from "@/lib/api";
 import { usePlayback } from "@/state/playback";
-import { DEFAULT_POLICY } from "./ScenarioPicker";
 import SimulatorView from "./SimulatorView";
 
 type Props = {
@@ -19,9 +18,18 @@ export default function RunPlayer({ seed, scenarioId, policyVersion }: Props) {
 
   useEffect(() => {
     let cancelled = false;
+    usePlayback.getState().reset();
+    if (!policyVersion) {
+      return () => {
+        cancelled = true;
+        usePlayback.getState().reset();
+      };
+    }
+
     getScenarios()
       .then(({ scenarios }) => {
         if (cancelled) return;
+        setLoadError(null);
         const ids = scenarios.map((s) => s.id);
         const id =
           scenarioId && ids.includes(scenarioId)
@@ -32,7 +40,7 @@ export default function RunPlayer({ seed, scenarioId, policyVersion }: Props) {
         if (!id) return setLoadError("No scenarios available");
         void usePlayback
           .getState()
-          .start({ policyVersion: policyVersion ?? DEFAULT_POLICY, scenarioId: id, seed });
+          .start({ policyVersion, scenarioId: id, seed });
       })
       .catch((e: Error) => !cancelled && setLoadError(e.message));
     return () => {
@@ -41,7 +49,9 @@ export default function RunPlayer({ seed, scenarioId, policyVersion }: Props) {
     };
   }, [scenarioId, seed, policyVersion]);
 
-  const error = storeError ?? loadError;
+  const error = policyVersion
+    ? storeError ?? loadError
+    : "This training run has no policy version to replay.";
   return (
     <div className="flex flex-col gap-4">
       {error && <p className="text-sm text-bad">Could not load this run: {error}</p>}

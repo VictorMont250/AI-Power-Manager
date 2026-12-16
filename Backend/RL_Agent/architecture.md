@@ -22,7 +22,7 @@ execution, or frontend rendering.
 ```text
 RL_Agent/
 ├── configs/                 # Versioned environment, reward, and experiment settings
-├── src/
+├── rl_agent/
 │   ├── schemas/             # Versioned RL observations, actions, and related manifests
 │   ├── env/                 # Gymnasium adapter over the authoritative simulator
 │   │   └── observation_mapper.py # RL-owned state-to-numeric observation mapping
@@ -40,47 +40,50 @@ RL_Agent/
 └── AGENTS.md                # Development rules
 ```
 
-The folders under `src/` are architectural boundaries. Keep them free of
+The folders under `rl_agent/` are architectural boundaries. Keep them free of
 implementation until the corresponding development phase is authorized.
 
 ## Python environment and imports
 
 Use the repository-level `.venv` as the shared Python environment; do not
-create a second environment under `Backend/RL_Agent`. The `src/` directory is
-an explicit Python package root, and imports use the `src.*` namespace, such as
-`from src.schemas import ...`. Run RL Agent Python commands with
-`Backend/RL_Agent` as the working directory. Do not modify `sys.path` in
-application code to make imports work.
+create a second environment under `Backend/RL_Agent`. Install the RL Agent
+project in editable mode from `Backend/RL_Agent`; imports use the unique
+`rl_agent.*` namespace, such as `from rl_agent.schemas import ...`. Run RL
+Agent Python commands with `Backend/RL_Agent` as the working directory. Do not
+modify `sys.path` in application code to make imports work.
 
 From the repository root, verify the environment and import the package with:
 
 ```powershell
 .\.venv\Scripts\python.exe --version
 Push-Location .\Backend\RL_Agent
-..\..\.venv\Scripts\python.exe -c "import src.schemas, src.env, src.decode, src.baseline, src.train, src.eval, src.release"
+..\..\.venv\Scripts\python.exe -m pip install -e .
+..\..\.venv\Scripts\python.exe -c "import rl_agent.schemas, rl_agent.env, rl_agent.decode, rl_agent.baseline, rl_agent.train, rl_agent.interface, rl_agent.reward"
 Pop-Location
 ```
 
 When runnable modules are added, invoke them with `python -m` from the
 `Backend/RL_Agent` working directory using the same interpreter.
+The unique package name prevents collisions with generic names such as `src`
+when the agent is imported into the backend process.
 
 ## Folder responsibilities
 
 | Area | Responsibility |
 |---|---|
 | `configs/` | Versioned values for comfort bands, safety limits, setpoints, tariff assumptions, reward weights, normalization, seeds, and training parameters. Validate configuration before use. |
-| `src/schemas/` | RL-owned, versioned observation/action schemas and normalization manifests. The internal `action-space-v1` is approved by MVP §4. Keep public schemas shared by Backend and Frontend in their shared-contract source; do not redefine them here. |
-| `src/env/` | Gymnasium adapter that translates authoritative simulator states/actions to the RL algorithm interface and consumes the simulator-provided reward. `src/env/observation_mapper.py` is the separate mapper owned by the RL Agent/training team. Do not reimplement simulator transitions, schedules, device dynamics, reward calculation, energy use, or safety constraints. Do not include API or persistence logic. |
-| `src/decode/` | Deterministically decode internal `action-space-v1` values against current controls. The decoder may produce the proposed `policy-decision-v1` shape, but public command fields and update semantics remain subject to Backend/Simulator approval. Preserve the raw action and reject invalid internal actions; do not silently rewrite them. |
-| `src/reward/` | RL-owned diagnostic/reporting adapters for approved `reward-v1` raw components. The simulator owns scalar reward calculation and must not be replaced by an RL-side scalar calculation. `env_adapter.py` converts authoritative simulator interval measurements for diagnostics; the mock builder fails explicitly because the mock lacks required measurements. |
-| `src/baseline/` | Simple or rule-based policies used for comparison against learned policies. Keep them independent of the PPO training implementation. |
-| `src/train/` | PPO configuration and training, seed control, MLflow tracking, metrics, and checkpoint creation. |
-| `src/eval/` | Separate training/validation/test evaluation, metrics, and baseline comparisons, including the initially planned 50 fixed held-out test seeds. Evaluation-only metrics must not enter policy observations. |
-| `src/release/` | Package trained models with compatible observation manifests, normalization statistics, configuration/version metadata, and checkpoint references. This folder does not train models. |
+| `rl_agent/schemas/` | RL-owned, versioned observation/action schemas and normalization manifests. The internal `action-space-v1` is approved by MVP §4. Keep public schemas shared by Backend and Frontend in their shared-contract source; do not redefine them here. |
+| `rl_agent/env/` | Gymnasium adapter that translates authoritative simulator states/actions to the RL algorithm interface and consumes the simulator-provided reward. `rl_agent/env/observation_mapper.py` is the separate mapper owned by the RL Agent/training team. Do not reimplement simulator transitions, schedules, device dynamics, reward calculation, energy use, or safety constraints. Do not include API or persistence logic. |
+| `rl_agent/decode/` | Deterministically decode internal `action-space-v1` values against current controls. The decoder may produce the proposed `policy-decision-v1` shape, but public command fields and update semantics remain subject to Backend/Simulator approval. Preserve the raw action and reject invalid internal actions; do not silently rewrite them. |
+| `rl_agent/reward/` | RL-owned diagnostic/reporting adapters for approved `reward-v1` raw components. The simulator owns scalar reward calculation and must not be replaced by an RL-side scalar calculation. `env_adapter.py` converts authoritative simulator interval measurements for diagnostics; the mock builder fails explicitly because the mock lacks required measurements. |
+| `rl_agent/baseline/` | Simple or rule-based policies used for comparison against learned policies. Keep them independent of the PPO training implementation. |
+| `rl_agent/train/` | PPO configuration and training, seed control, MLflow tracking, metrics, and checkpoint creation. |
+| `rl_agent/eval/` | Separate training/validation/test evaluation, metrics, and baseline comparisons, including the initially planned 50 fixed held-out test seeds. Evaluation-only metrics must not enter policy observations. |
+| `rl_agent/release/` | Package trained models with compatible observation manifests, normalization statistics, configuration/version metadata, and checkpoint references. This folder does not train models. |
 | `tests/` | Tests for each implemented module, schema compatibility, reproducibility, and project infrastructure. |
 | `reports/` | Generated reports, charts, and summaries. These are outputs, not source modules. |
 
-`src/baseline/rule_based.py` contains a development-only rule baseline. It
+`rl_agent/baseline/rule_based.py` contains a development-only rule baseline. It
 consumes the same normalized `observation-v1` vector as PPO and returns the
 approved six-component `action-space-v1` action. Its defaults mirror the API
 demo policy: occupied rooms use their day/night normal target, vacant rooms
@@ -100,7 +103,7 @@ reward calculation, command execution, or PPO.
 
 The adopted tree does not currently have a dedicated location for inference:
 
-- **Observation mapper:** `src/env/observation_mapper.py` is owned by the RL
+- **Observation mapper:** `rl_agent/env/observation_mapper.py` is owned by the RL
   Agent/training team. It converts the authoritative simulator state into the
   policy's approved numerical observation. The Gymnasium environment calls the
   mapper but does not contain mapping logic.
@@ -132,10 +135,10 @@ Dependency rules:
 - The decoder depends on the internal action and public command definitions,
   not on PPO implementation details.
 - Public command semantics follow section 4 of `MVP_REQUIREMENTS.md`. The
-  internal `action-space-v1` is approved; public target validation and
-  command-update decisions remain open until Backend and Simulator/environment
+  internal `action-space-v1` and public HVAC target validation are approved.
+  Command-update decisions remain open until Backend and Simulator/environment
   confirm them.
-- PPO pipeline scaffolding is owned by `src/train/`. It validates the approved
+- PPO pipeline scaffolding is owned by `rl_agent/train/`. It validates the approved
   internal action dimensions, creates SB3 callbacks/checkpoints, wraps
   model save/load, and prepares MLflow runs. It must not start training or
   assume approved observations/rewards/simulator/episode specifications.

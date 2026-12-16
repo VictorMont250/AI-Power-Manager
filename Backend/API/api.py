@@ -595,6 +595,7 @@ def build_year_evaluation(year, plan, scenario="routine"):
 # ---------- Command validation & application (team spec §3.5) ----------
 HVAC_MODES = ("off", "heat", "cool", "auto")
 SETPOINT_RANGE = (16.0, 28.0)
+SETPOINT_INCREMENT_C = 0.5
 DECISION_LOG = []
 
 def validate_commands(cmds):
@@ -630,14 +631,42 @@ def validate_commands(cmds):
                                % (mode, ", ".join(HVAC_MODES))})
                 continue
             slot["mode"] = mode
-            if "targetC" in c:
-                t = c["targetC"]
-                lo, hi = SETPOINT_RANGE
-                if not isinstance(t, (int, float)) or not (lo <= float(t) <= hi):
-                    errors.append({"index": i, "message": "targetC %s out of range %.0f-%.0f"
-                                   % (t, lo, hi)})
-                    continue
-                slot["target"] = float(t)
+            if mode == "off":
+                if "targetC" in c:
+                    errors.append({
+                        "index": i,
+                        "message": "off HVAC command must omit targetC",
+                    })
+                continue
+            if "targetC" not in c:
+                errors.append({
+                    "index": i,
+                    "message": "active HVAC command requires targetC",
+                })
+                continue
+            target = c["targetC"]
+            lo, hi = SETPOINT_RANGE
+            if (
+                isinstance(target, bool)
+                or not isinstance(target, (int, float))
+                or not (lo <= target <= hi)
+            ):
+                errors.append({"index": i, "message": "targetC %s must be between %.0f-%.0f"
+                               % (target, lo, hi)})
+                continue
+            target = float(target)
+            setpoint_index = (target - lo) / SETPOINT_INCREMENT_C
+            if not math.isclose(
+                setpoint_index,
+                round(setpoint_index),
+                abs_tol=1e-9,
+            ):
+                errors.append({
+                    "index": i,
+                    "message": "targetC %s must use 0.5 C increments" % target,
+                })
+                continue
+            slot["target"] = target
     if errors:
         return None, errors
     return per_room, []

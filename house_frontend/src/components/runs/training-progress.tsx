@@ -42,6 +42,16 @@ export default function TrainingProgress({ runId, stopReason }: Props) {
   if (!data) return <p className="text-muted">Loading training metrics...</p>;
 
   const reward = toPoints(data.metrics[METRIC_KEYS.reward]);
+  const valueLoss = toPoints(data.metrics[METRIC_KEYS.valueLoss]);
+  const rewardParts = Object.entries(METRIC_KEYS.parts).map(([name, key]) => ({
+    label: name,
+    color: PART_COLORS[name],
+    points: toPoints(data.metrics[key]),
+  }));
+  const hasLoggedMetrics =
+    reward.length > 0 ||
+    valueLoss.length > 0 ||
+    rewardParts.some((series) => series.points.length > 0);
   const reached = reward.length ? reward[reward.length - 1].x : 0;
   const percent = Math.round((reached / data.targetSteps) * 100);
   const why = describeStopReason(stopReason);
@@ -59,39 +69,39 @@ export default function TrainingProgress({ runId, stopReason }: Props) {
         {why && <p className="mt-1 text-sm text-muted">{why}</p>}
       </Panel>
 
-      {reached === 0 ? (
-        <p className="text-sm text-muted">No training steps have been logged yet.</p>
+      {!hasLoggedMetrics ? (
+        <p className="text-sm text-muted">No training metrics have been logged yet.</p>
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">
-          <Panel title="Average reward (higher is better)">
-            <LineChart
-              label="Average reward over training steps"
-              xMax={data.targetSteps}
-              series={[{ label: "reward", color: "#2dd4bf", points: reward }]}
-            />
-          </Panel>
-          <Panel title="Value loss (a sudden jump means unstable training)">
-            <LineChart
-              label="Value loss over training steps"
-              xMax={data.targetSteps}
-              series={[
-                { label: "value loss", color: "#f87171", points: toPoints(data.metrics[METRIC_KEYS.valueLoss]) },
-              ]}
-            />
-          </Panel>
-          <Panel title="Reward parts, per training step" className="lg:col-span-2">
-            <LineChart
-              label="Reward by part over training steps"
-              xMax={data.targetSteps}
-              height={260}
-              wide
-              series={Object.entries(METRIC_KEYS.parts).map(([name, key]) => ({
-                label: name,
-                color: PART_COLORS[name],
-                points: toPoints(data.metrics[key]),
-              }))}
-            />
-          </Panel>
+          {reward.length > 0 && (
+            <Panel title="Average reward (higher is better)">
+              <LineChart
+                label="Average reward over training steps"
+                xMax={data.targetSteps}
+                series={[{ label: "reward", color: "#2dd4bf", points: reward }]}
+              />
+            </Panel>
+          )}
+          {valueLoss.length > 0 && (
+            <Panel title="Value loss (a sudden jump means unstable training)">
+              <LineChart
+                label="Value loss over training steps"
+                xMax={data.targetSteps}
+                series={[{ label: "value loss", color: "#f87171", points: valueLoss }]}
+              />
+            </Panel>
+          )}
+          {rewardParts.some((series) => series.points.length > 0) && (
+            <Panel title="Reward parts, per training step" className="lg:col-span-2">
+              <LineChart
+                label="Reward by part over training steps"
+                xMax={data.targetSteps}
+                height={260}
+                wide
+                series={rewardParts}
+              />
+            </Panel>
+          )}
         </div>
       )}
 

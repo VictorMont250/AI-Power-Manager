@@ -6,6 +6,7 @@ import RunList from "@/components/runs/run-list";
 import Panel from "@/components/ui/panel";
 import PageHeader from "@/components/ui/page-header";
 import { btnPrimary } from "@/components/ui/styles";
+import WavingCharacter from "@/components/scene/WavingCharacter";
 
 /**
  * The part of the page that needs run data. It fetches at request time, so Next.js
@@ -32,10 +33,16 @@ async function Runs() {
         </Panel>
 
         <Panel title="Live simulator">
-          <p className="text-sm text-muted">
-            Watch the house hour by hour: lights, heating, who is home, and what the policy decided.
-          </p>
-          <Link href="/demo" className={`${btnPrimary} mt-4 inline-block`}>
+          <div className="relative min-h-28 pr-28">
+            <p className="text-sm text-muted">
+              Watch the house hour by hour: lights, heating, who is home, and what the policy decided.
+            </p>
+            <WavingCharacter
+              skin="/models/character/cyborg-feminine.png"
+              className="absolute bottom-0 right-0 h-40 w-28"
+            />
+          </div>
+          <Link href="/demo" className={`${btnPrimary} mt-3 block w-full text-center`}>
             Open the simulator
           </Link>
         </Panel>

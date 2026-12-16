@@ -29,6 +29,7 @@ import urllib.parse
 from urllib.parse import parse_qs
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
 
 import api as core
 
@@ -291,14 +292,19 @@ def decide(state):
         else:
             mode = room["hvac"]["mode"] if room["hvac"]["running"] else "off"
         light_on = bool(room["occupied"] and step in zone["light_hours"])
-        requested[zid] = {"lightOn": light_on, "hvacMode": mode,
-                          "targetC": target}
+        requested[zid] = {"lightOn": light_on, "hvacMode": mode}
+        if mode != "off":
+            requested[zid]["targetC"] = target
         if light_on != room["lightOn"]:
             commands.append({"type": "set_light", "room": zid,
                              "on": light_on})
-        if mode != room["hvac"]["mode"] or target != room["hvac"]["targetC"]:
-            commands.append({"type": "set_hvac", "room": zid, "mode": mode,
-                             "targetC": target})
+        if mode != room["hvac"]["mode"] or (
+            mode != "off" and target != room["hvac"]["targetC"]
+        ):
+            command = {"type": "set_hvac", "room": zid, "mode": mode}
+            if mode != "off":
+                command["targetC"] = target
+            commands.append(command)
     return {"schemaVersion": "policy-decision-v1",
             "policyVersion": POLICY_VERSION,
             "observationSchemaVersion": state["schemaVersion"],
@@ -756,8 +762,8 @@ def _history_via_client(run_id):
     return history
 
 
-def _history_via_sqlite(run_id):
-    """{metricKey: [{step, value, timestamp}, ...]} via stdlib sqlite."""
+def _history_via_sqlite(run_id, max_points=None):
+    """Read metric history via sqlite, optionally averaging into bounded buckets."""
     import sqlite3
     con = sqlite3.connect("file:%s?mode=ro" % MLFLOW_DB_PATH, uri=True)
     try:
@@ -768,6 +774,43 @@ def _history_via_sqlite(run_id):
         if not found:
             return None
         history = {}
+        if max_points:
+            rows = con.execute(
+                """
+                WITH ordered AS (
+                    SELECT key, value, step, timestamp,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY key
+                               ORDER BY step, timestamp, value
+                           ) - 1 AS point_index,
+                           COUNT(*) OVER (PARTITION BY key) AS point_count
+                    FROM metrics
+                    WHERE run_uuid = ?
+                ), bucketed AS (
+                    SELECT key,
+                           CAST(point_index * ? / point_count AS INTEGER) AS bucket,
+                           AVG(value) AS value,
+                           MAX(step) AS step,
+                           MAX(timestamp) AS timestamp
+                    FROM ordered
+                    GROUP BY key, bucket
+                )
+                SELECT key, value, step, timestamp
+                FROM bucketed
+                ORDER BY key, bucket
+                """,
+                (run_id, max_points),
+            )
+            for row in rows:
+                history.setdefault(row["key"], []).append(
+                    {
+                        "step": row["step"],
+                        "value": row["value"],
+                        "timestamp": _iso_from_ms(row["timestamp"]),
+                    }
+                )
+            return history
+
         for r in con.execute(
                 "SELECT key, value, step, timestamp FROM metrics "
                 "WHERE run_uuid = ? ORDER BY key, step, timestamp",
@@ -780,15 +823,55 @@ def _history_via_sqlite(run_id):
         con.close()
 
 
+def _trajectory_from_mlflow(run_id):
+    """Download a run's evaluation trajectory from its MLflow artifacts."""
+    import mlflow.artifacts
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient(tracking_uri="sqlite:///" + MLFLOW_DB_PATH)
+    artifact_uri = client.get_run(run_id).info.artifact_uri
+    parsed_uri = urllib.parse.urlparse(artifact_uri)
+    if parsed_uri.scheme == "file" and parsed_uri.netloc in ("", "localhost"):
+        artifact_path = urllib.parse.unquote(parsed_uri.path)
+        if not os.path.isabs(artifact_path):
+            artifact_path = os.path.join(_REPO_ROOT, artifact_path)
+        artifact_uri = urllib.parse.urlunparse(
+            (
+                "file",
+                "",
+                urllib.parse.quote(os.path.abspath(artifact_path)),
+                "",
+                "",
+                "",
+            )
+        )
+
+    artifacts = mlflow.artifacts.list_artifacts(artifact_uri=artifact_uri)
+    if not any(os.path.basename(artifact.path) == "trajectory.json" for artifact in artifacts):
+        return None
+    trajectory_uri = urllib.parse.urljoin(
+        artifact_uri.rstrip("/") + "/",
+        "trajectory.json",
+    )
+    downloaded_path = mlflow.artifacts.download_artifacts(
+        artifact_uri=trajectory_uri
+    )
+    with open(downloaded_path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def _run_type(run):
     """A run's type from its tags: the runType tag the training and
     evaluation loggers set, or 'evaluation' for runs carrying an
-    evaluation tag. None when a run carries neither."""
+    evaluation tag. Older evaluation runs are recognized by their name."""
     tags = run.get("tags") or {}
     for key in ("runType", "runtype", "run_type", "type"):
         if tags.get(key):
             return str(tags[key]).lower()
     if "evaluation" in tags:
+        return "evaluation"
+    name = run.get("name")
+    if isinstance(name, str) and name.lower().startswith("evaluation-"):
         return "evaluation"
     return None
 
@@ -846,16 +929,244 @@ def training_run_detail(run_id, max_points=None):
     run = next((r for r in runs if r["runId"] == run_id), None)
     if run is None:
         return 404, {"error": "unknown run '%s'" % run_id}
-    try:
-        history = _history_via_client(run_id)
-    except Exception:
-        history = _history_via_sqlite(run_id)
+    if max_points:
+        try:
+            history = _history_via_sqlite(run_id, max_points)
+        except Exception:
+            try:
+                history = _history_via_client(run_id)
+            except Exception:
+                history = _history_via_sqlite(run_id)
+            if history is not None:
+                history = {
+                    key: _downsample(points, max_points)
+                    for key, points in history.items()
+                }
+    else:
+        try:
+            history = _history_via_client(run_id)
+        except Exception:
+            history = _history_via_sqlite(run_id)
     if history is None:
         return 404, {"error": "unknown run '%s'" % run_id}
-    if max_points:
-        history = {k: _downsample(v, max_points) for k, v in history.items()}
     return 200, {"schemaVersion": "run-v1", "source": src,
                  "run": run, "history": history}
+
+
+MAX_TRAJECTORY_BATCH = 168
+
+
+def evaluation_trajectory(run_id, from_step=0, count=24):
+    """Return one bounded window of a recorded evaluation trajectory."""
+    if isinstance(from_step, bool) or not isinstance(from_step, int) or from_step < 0:
+        return 400, {"error": "'from' must be a non-negative integer"}
+    if (
+        isinstance(count, bool)
+        or not isinstance(count, int)
+        or not 1 <= count <= MAX_TRAJECTORY_BATCH
+    ):
+        return 400, {
+            "error": "'count' must be an integer from 1 to %d"
+            % MAX_TRAJECTORY_BATCH
+        }
+
+    source = _mlflow_source()
+    if not source["available"]:
+        return 404, {"error": "no local MLflow store found", "source": source}
+    runs, _reader = _read_runs()
+    run = next((item for item in runs if item["runId"] == run_id), None)
+    if run is None:
+        return 404, {"error": "unknown run '%s'" % run_id}
+    if _run_type(run) != "evaluation":
+        return 404, {"error": "run '%s' is not an evaluation run" % run_id}
+
+    trajectory = _trajectory_from_mlflow(run_id)
+    if trajectory is None:
+        return 404, {
+            "error": (
+                "run '%s' has no archived evaluation trajectory; "
+                "re-run the evaluation to record one"
+            )
+            % run_id
+        }
+    if (
+        not isinstance(trajectory, dict)
+        or trajectory.get("schemaVersion") != "evaluation-trajectory-v1"
+        or not isinstance(trajectory.get("steps"), list)
+        or not isinstance(trajectory.get("policyVersion"), str)
+        or not isinstance(trajectory.get("scenario"), str)
+        or isinstance(trajectory.get("seed"), bool)
+        or not isinstance(trajectory.get("seed"), int)
+        or not isinstance(trajectory.get("scorecard"), dict)
+    ):
+        raise RuntimeError("evaluation trajectory artifact has an invalid shape")
+
+    steps = trajectory["steps"]
+    total_steps = len(steps)
+    next_step = min(from_step + count, total_steps)
+    return 200, {
+        "schemaVersion": trajectory["schemaVersion"],
+        "policyVersion": trajectory["policyVersion"],
+        "scenario": trajectory["scenario"],
+        "seed": trajectory["seed"],
+        "scorecard": trajectory["scorecard"],
+        "fromStep": from_step,
+        "nextStep": next_step,
+        "totalSteps": total_steps,
+        "done": next_step >= total_steps,
+        "dataNotice": (
+            "Recorded evaluation trajectory. Playback shows saved states "
+            "and decisions; it does not rerun the policy."
+        ),
+        "steps": steps[from_step:next_step],
+    }
+
+
+POLICY_DEMO_SCENARIOS = (
+    {
+        "id": "working_weekday",
+        "name": "Working weekday",
+        "description": "Approved working-weekday occupancy and activity profile.",
+    },
+    {
+        "id": "weekend",
+        "name": "Weekend",
+        "description": "Approved weekend occupancy and activity profile.",
+    },
+    {
+        "id": "stay_at_home",
+        "name": "Stay at home",
+        "description": "Approved stay-at-home occupancy and activity profile.",
+    },
+)
+POLICY_DEMO_START_DATE = date(2026, 1, 15)
+POLICY_DEMO_STEP_HOUR = 7
+_POLICY_REGISTRY = None
+_POLICY_REGISTRY_LOCK = Lock()
+
+
+def _policy_registry():
+    """Return the process-wide policy registry, loading the PPO once."""
+    global _POLICY_REGISTRY
+    with _POLICY_REGISTRY_LOCK:
+        if _POLICY_REGISTRY is None:
+            from rl_agent.interface.policy_registry import EvaluationPolicyRegistry
+
+            _POLICY_REGISTRY = EvaluationPolicyRegistry()
+        return _POLICY_REGISTRY
+
+
+def policy_demo_policies():
+    """Policies available to the authoritative simulator demo."""
+    return {"policies": _policy_registry().policies()}
+
+
+def policy_demo_scenarios():
+    """Approved simulator occupancy profiles available to the policy demo."""
+    return {"scenarios": list(POLICY_DEMO_SCENARIOS)}
+
+
+def policy_demo_run(body):
+    """Replay a selected evaluation policy in the authoritative simulator."""
+    from rl_agent.interface.policy_registry import PolicyUnavailableError
+
+    if not isinstance(body, dict):
+        return 400, {"error": "request body must be an object"}
+    policy_version = body.get("policyVersion")
+    if not isinstance(policy_version, str) or not policy_version:
+        return 400, {"error": "'policyVersion' is required"}
+
+    scenario = body.get("scenario", "working_weekday")
+    if not isinstance(scenario, str):
+        return 400, {"error": "'scenario' must be a string"}
+    if scenario not in {item["id"] for item in POLICY_DEMO_SCENARIOS}:
+        return 404, {"error": "unknown policy-demo scenario '%s'" % scenario}
+
+    seed = body.get("seed", DEMO_SEED)
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        return 400, {"error": "'seed' must be an integer"}
+    from_step = body.get("from", 0)
+    if isinstance(from_step, bool) or not isinstance(from_step, int) or from_step < 0:
+        return 400, {"error": "'from' must be a non-negative integer"}
+    count = body.get("count", 24)
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_RUN_STEPS:
+        return 400, {
+            "error": "'count' must be an integer from 1 to %d" % MAX_RUN_STEPS
+        }
+    if from_step > MAX_RUN_STEPS:
+        return 400, {"error": "'from' must not exceed %d" % MAX_RUN_STEPS}
+
+    start_date_value = body.get("startDate")
+    if start_date_value is None:
+        start_date = POLICY_DEMO_START_DATE
+    elif (
+        not isinstance(start_date_value, str)
+        or len(start_date_value) != 10
+        or start_date_value[4] != "-"
+        or start_date_value[7] != "-"
+    ):
+        return 400, {"error": "'startDate' must use YYYY-MM-DD"}
+    else:
+        try:
+            start_date = date.fromisoformat(start_date_value)
+        except ValueError:
+            return 400, {"error": "'startDate' must use YYYY-MM-DD"}
+
+    registry = _policy_registry()
+    try:
+        policy = registry.policy(policy_version)
+    except KeyError:
+        return 404, {"error": "unsupported policyVersion '%s'" % policy_version}
+    except PolicyUnavailableError as exc:
+        return 503, {"error": str(exc)}
+
+    from evaluation.runner import run_evaluation
+    from rl_agent.train.offline_environment import create_environment
+
+    initial_timestamp = datetime(
+        start_date.year,
+        start_date.month,
+        start_date.day,
+        POLICY_DEMO_STEP_HOUR,
+        tzinfo=timezone.utc,
+    )
+    env = create_environment(
+        profile=scenario,
+        initial_timestamp=initial_timestamp,
+        time_zone="UTC",
+    )
+    try:
+        result = run_evaluation(
+            env,
+            policy,
+            policy_version=policy_version,
+            scenario=scenario,
+            seed=seed,
+            max_steps=env.config.max_episode_steps,
+        )
+    finally:
+        env.close()
+
+    total_steps = len(result.decision_trace)
+    next_step = min(from_step + count, total_steps)
+    return 200, {
+        "schemaVersion": "evaluation-trajectory-v1",
+        "policyVersion": policy_version,
+        "scenario": scenario,
+        "seed": seed,
+        "scorecard": result.scorecard.as_dict(),
+        "fromStep": from_step,
+        "nextStep": next_step,
+        "totalSteps": total_steps,
+        "done": next_step >= total_steps,
+        "dataNotice": (
+            "Policy demo: recorded from the authoritative simulator with "
+            "fixed weather and tariff; not live sensor data."
+        ),
+        "steps": result.decision_trace[from_step:next_step],
+    }
+
+
 # --------------------------------------------------------------------------
 # HTTP surface
 # --------------------------------------------------------------------------
@@ -890,7 +1201,12 @@ class H(BaseHTTPRequestHandler):
                                                     "inference-batch-v1",
                                                     "demo-step-v1",
                                                     "demo-run-v1",
+                                                    "evaluation-trajectory-v1",
                                                     "runs-v1", "run-v1"]})
+            if u.path == "/api/mvp/policy-demo/policies":
+                return self._send(200, policy_demo_policies())
+            if u.path == "/api/mvp/policy-demo/scenarios":
+                return self._send(200, policy_demo_scenarios())
             if u.path == "/api/mvp/policies":
                 return self._send(200, {"policies": policies()})
             if u.path == "/api/mvp/scenarios":
@@ -919,6 +1235,16 @@ class H(BaseHTTPRequestHandler):
                         run_id, int(one("maxPoints", "0")) or None)
                     return self._send(code, obj)
                 return self._send(200, training_runs(one("runtype")))
+            if u.path == "/api/mvp/runs/trajectory":
+                run_id = one("runId")
+                if not run_id:
+                    return self._send(400, {"error": "'runId' is required"})
+                code, obj = evaluation_trajectory(
+                    run_id,
+                    int(one("from", "0")),
+                    int(one("count", "24")),
+                )
+                return self._send(code, obj)
             return self._send(404, {"error": "not found", "path": u.path})
         except ValueError as e:
             return self._send(400, {"error": str(e)})
@@ -941,6 +1267,9 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/mvp/demo/run":
                 code, obj = run_loop(body)
                 return self._send(code, obj)
+            if u.path == "/api/mvp/policy-demo/run":
+                code, obj = policy_demo_run(body)
+                return self._send(code, obj)
             return self._send(404, {"error": "not found", "path": u.path})
         except Exception as e:
             return self._send(500, {"error": str(e)})
@@ -948,5 +1277,12 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("MLflow: " + unpack_mlflow_zip(), flush=True)
+    for policy in policy_demo_policies()["policies"]:
+        if not policy["available"]:
+            print(
+                "Policy unavailable: %s (%s)"
+                % (policy["policyVersion"], policy["unavailableReason"]),
+                flush=True,
+            )
     port = int(os.environ.get("MVP_API_PORT", "8138"))
     ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()

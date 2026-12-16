@@ -73,7 +73,7 @@ export default function SimulatorView({ toolbar }: Props) {
 
       <div className="grid gap-6 xl:grid-cols-2">
         <EnergyChart />
-        <Panel title="What the policy did this hour">
+        <Panel title="What the policy did this step">
           <TracePanel />
         </Panel>
       </div>

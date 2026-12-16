@@ -12,10 +12,10 @@ from Backend.simulator import (
     RoomDynamicsConfig,
     SmartHomeSimulator,
 )
-from src.decode.action_decoder import ACTION_NVECS, HVAC_MODES, DecodedAction, decode_action
-from src.env.mock_simulator import MockSimulator
-from src.env.observation_mapper import CONTINUOUS_FEATURES, ObservationMapper
-from src.env.smart_home_env import SmartHomeEnv
+from rl_agent.decode.action_decoder import ACTION_NVECS, HVAC_MODES, DecodedAction, decode_action
+from rl_agent.env.mock_simulator import MockSimulator
+from rl_agent.env.observation_mapper import CONTINUOUS_FEATURES, ObservationMapper
+from rl_agent.env.smart_home_env import SmartHomeEnv
 
 
 def _mapper() -> ObservationMapper:

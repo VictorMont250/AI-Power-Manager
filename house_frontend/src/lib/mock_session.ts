@@ -160,12 +160,16 @@ function validate(commands: Command[]) {
   commands.forEach((command, index) => {
     if (
       command.type === "set_hvac" &&
-      command.targetC !== undefined &&
-      (command.targetC < 16 || command.targetC > 28)
+      "targetC" in command &&
+      (
+        command.targetC < 16 ||
+        command.targetC > 28 ||
+        !Number.isInteger(command.targetC * 2)
+      )
     ) {
       errors.push({
         index,
-        message: `targetC ${command.targetC} out of range 16-28`,
+        message: `targetC ${command.targetC} must be 16-28 in 0.5 °C increments`,
       });
     }
   });
@@ -182,7 +186,7 @@ function applyCommands(settings: Settings, commands: Command[]): Settings {
       next[command.room].lightOn = command.on;
     } else {
       next[command.room].mode = command.mode;
-      if (command.targetC !== undefined) next[command.room].targetC = command.targetC;
+      if ("targetC" in command) next[command.room].targetC = command.targetC;
     }
   }
   return next;
