@@ -28,7 +28,7 @@ PPO_RELEASES = (
     (
         PREVIOUS_PPO_POLICY_VERSION,
         PREVIOUS_MODEL_PATH,
-        "PPO Training 001 (n_envs=1)",
+        "PPO Training 001",
         "Original PPO checkpoint trained with one environment.",
     ),
     (
