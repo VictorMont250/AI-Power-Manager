@@ -13,12 +13,16 @@ from rl_agent.interface.agent import SmartHomeAgent
 
 BASELINE_POLICY_VERSION = "rule-based-baseline-v1"
 PREVIOUS_PPO_POLICY_VERSION = "ppo-training-001"
+SECOND_PPO_POLICY_VERSION = "ppo-training-002"
 PPO_POLICY_VERSION = "ppo-training-003"
 PREVIOUS_MODEL_PATH = (
     Path(__file__).resolve().parents[2] / "reports" / "ppo_training.zip"
 )
-DEFAULT_MODEL_PATH = (
+SECOND_MODEL_PATH = (
     Path(__file__).resolve().parents[2] / "reports" / "ppo_training_002.zip"
+)
+DEFAULT_MODEL_PATH = (
+    Path(__file__).resolve().parents[2] / "reports" / "ppo_training_003.zip"
 )
 PPO_RELEASES = (
     (
@@ -28,10 +32,16 @@ PPO_RELEASES = (
         "Original PPO checkpoint trained with one environment.",
     ),
     (
-        PPO_POLICY_VERSION,
-        DEFAULT_MODEL_PATH,
+        SECOND_PPO_POLICY_VERSION,
+        SECOND_MODEL_PATH,
         "PPO Training 002 (n_envs=5)",
         "Second PPO training release, trained with five parallel environments.",
+    ),
+    (
+        PPO_POLICY_VERSION,
+        DEFAULT_MODEL_PATH,
+        "PPO Training 003 (n_envs=5, batch_size=64)",
+        "Third PPO training release with batch_size=64.",
     ),
 )
 

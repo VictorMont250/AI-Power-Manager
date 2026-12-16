@@ -75,9 +75,9 @@
         "--env-factory",
         "rl_agent.train.offline_environment:create_environment",
         "--final-model",
-        "reports/ppo_training_002.zip",
+        "reports/ppo_training_003.zip",
         "--run-name",
-        "ppo-training-002"
+        "ppo-training-003"
       ],
       "options": {
         "cwd": "${workspaceFolder}/Backend/RL_Agent"

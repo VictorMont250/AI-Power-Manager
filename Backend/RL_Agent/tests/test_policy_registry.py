@@ -8,6 +8,7 @@ from rl_agent.interface.policy_registry import (
     BASELINE_POLICY_VERSION,
     PPO_POLICY_VERSION,
     PREVIOUS_PPO_POLICY_VERSION,
+    SECOND_PPO_POLICY_VERSION,
     EvaluationPolicyRegistry,
     PolicyUnavailableError,
 )
@@ -22,8 +23,8 @@ def test_missing_checkpoint_is_reported_without_baseline_fallback(tmp_path) -> N
         for policy in registry.policies()
         if policy["policyVersion"] == PPO_POLICY_VERSION
     )
-    assert ppo["policyVersion"] == "ppo-training-002"
-    assert ppo["label"] == "PPO Training 002 (n_envs=5)"
+    assert ppo["policyVersion"] == "ppo-training-003"
+    assert ppo["label"] == "PPO Training 003 (n_envs=5, batch_size=64)"
     assert ppo["available"] is False
     with pytest.raises(PolicyUnavailableError):
         registry.policy(PPO_POLICY_VERSION)
@@ -39,7 +40,7 @@ def test_previous_training_release_uses_its_own_checkpoint(tmp_path) -> None:
         patch.object(policy_registry.Path, "is_file", return_value=True),
         patch.object(policy_registry, "SmartHomeAgent", return_value=agent) as load_agent,
     ):
-        registry = EvaluationPolicyRegistry(tmp_path / "ppo_training_002.zip")
+        registry = EvaluationPolicyRegistry(tmp_path / "ppo_training_003.zip")
         previous_policy = registry.policy(PREVIOUS_PPO_POLICY_VERSION)
         result = previous_policy(None, {"schemaVersion": "house-state-v1"})
 
@@ -49,6 +50,35 @@ def test_previous_training_release_uses_its_own_checkpoint(tmp_path) -> None:
         {"schemaVersion": "house-state-v1"},
         deterministic=True,
     )
+
+
+def test_v2_and_v3_use_distinct_checkpoints() -> None:
+    agent = MagicMock()
+    agent.predict.return_value = {"rawAction": [1]}
+    with (
+        patch.object(policy_registry.Path, "is_file", return_value=True),
+        patch.object(policy_registry, "SmartHomeAgent", return_value=agent),
+    ):
+        registry = EvaluationPolicyRegistry()
+        v2_policy = registry.policy(SECOND_PPO_POLICY_VERSION)
+        v3_policy = registry.policy(PPO_POLICY_VERSION)
+        v2_action = v2_policy(None, {"schemaVersion": "house-state-v1"})
+        v3_action = v3_policy(None, {"schemaVersion": "house-state-v1"})
+
+    assert registry.model_paths == {
+        PREVIOUS_PPO_POLICY_VERSION: policy_registry.PREVIOUS_MODEL_PATH,
+        SECOND_PPO_POLICY_VERSION: policy_registry.SECOND_MODEL_PATH,
+        PPO_POLICY_VERSION: policy_registry.DEFAULT_MODEL_PATH,
+    }
+    assert policy_registry.DEFAULT_MODEL_PATH.name == "ppo_training_003.zip"
+    assert v2_action == [1]
+    assert v3_action == [1]
+    labels = {
+        policy["policyVersion"]: policy["label"]
+        for policy in registry.policies()
+    }
+    assert labels[SECOND_PPO_POLICY_VERSION] == "PPO Training 002 (n_envs=5)"
+    assert labels[PPO_POLICY_VERSION] == "PPO Training 003 (n_envs=5, batch_size=64)"
 
 
 def test_baseline_policy_action_is_accepted_by_authoritative_environment(
