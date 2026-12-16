@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from evaluation.runner import (  # noqa: E402
     baseline_policy,
+    log_to_mlflow,
     ppo_policy,
     run_evaluation,
     translate_step,
@@ -170,10 +171,45 @@ def test_run_ppo_asleep_auto_read():
     assert abs(result.scorecard.discomfort_below_c_hours - 1.0) < 1e-9
 
 
+def test_log_to_mlflow_logs_trajectory(monkeypatch=None):
+    import types
+    calls = {"metrics": [], "dicts": {}, "tags": {}}
+    fake = types.ModuleType("mlflow")
+    fake.set_tracking_uri = lambda uri: None
+    fake.set_experiment = lambda name: None
+    class Run:
+        class info:
+            run_id = "test-run-id"
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    fake.start_run = lambda run_name=None: Run()
+    fake.set_tags = lambda tags: calls["tags"].update(tags)
+    fake.set_tag = lambda k, v: calls["tags"].__setitem__(k, v)
+    fake.log_metrics = lambda metrics, step=None: calls["metrics"].append((step, metrics))
+    fake.log_dict = lambda obj, name: calls["dicts"].__setitem__(name, obj)
+    sys.modules["mlflow"] = fake
+    try:
+        result = run_evaluation(
+            FakeEnv(), baseline_policy(FakeBaseline()),
+            policy_version="rule-based-baseline-v1",
+            scenario="working_weekday", max_steps=4,
+            asleep_provider=asleep,
+        )
+        assert log_to_mlflow(result) == "test-run-id"
+    finally:
+        del sys.modules["mlflow"]
+    traj_steps = [step for step, m in calls["metrics"] if "traj_energy_kwh" in m]
+    assert traj_steps == [0, 1, 2, 3]
+    assert calls["tags"]["trajectorySteps"] == "4"
+    assert len(calls["dicts"]["trajectory.json"]["steps"]) == 4
+    assert "scorecard.json" in calls["dicts"]
+
+
 if __name__ == "__main__":
     test_translate_step_fields()
     test_translate_step_auto_counted()
     test_translate_step_missing_energy_raises()
     test_run_baseline_hand_computed()
     test_run_ppo_asleep_auto_read()
-    print("all 5 runner tests passed")
+    test_log_to_mlflow_logs_trajectory()
+    print("all 6 runner tests passed")
