@@ -69,7 +69,7 @@ from rl_agent.interface import SmartHomeAgent
 
 ```python
 agent = SmartHomeAgent(
-    model_path="reports/ppo_training.zip",
+    model_path="reports/ppo_training_002.zip",
     observation_mapper=observation_mapper,
 )
 ```
@@ -131,7 +131,7 @@ The values above are an example of a real inference result, not fixed output.
 | `rl_agent/env/observation_mapper.py` | Converts house state into model observations |
 | `rl_agent/decode/action_decoder.py` | Converts raw PPO actions into requested state and commands |
 | `rl_agent/train/offline_environment.py` | Creates the development/training simulator environment |
-| `reports/ppo_training.zip` | Current full-training model artifact |
+| `reports/ppo_training_002.zip` | PPO Training 002 artifact (`n_envs=5`) |
 
 ### Package namespace
 
@@ -226,7 +226,7 @@ Run them from the `Backend/RL_Agent` directory.
 ```
 
 **Input:**
-- Trained model: `reports/ppo_training.zip`
+- Original trained model: `reports/ppo_training.zip` (single environment)
 - A valid `house-state-v1` state from the development simulator.
 - Observation mapper using the training normalization.
 
@@ -395,7 +395,7 @@ Expected model:
 ```powershell
 Push-Location .\Backend\RL_Agent
 
-..\..\.venv\Scripts\python.exe -m rl_agent.train.cli --config configs/ppo_training.yaml --env-factory rl_agent.train.offline_environment:create_environment --final-model reports/ppo_training.zip --run-name ppo-training-001
+..\..\.venv\Scripts\python.exe -m rl_agent.train.cli --config configs/ppo_training.yaml --env-factory rl_agent.train.offline_environment:create_environment --final-model reports/ppo_training_002.zip --run-name ppo-training-002
 
 Pop-Location
 ```
@@ -408,7 +408,7 @@ Purpose:
 
 Expected model:
 
-`Backend/RL_Agent/reports/ppo_training.zip`
+`Backend/RL_Agent/reports/ppo_training_002.zip`
 
 Configuration values, including the training timestep count and approval gates, are controlled by the corresponding YAML file.
 
@@ -464,13 +464,13 @@ The trained model can be checked independently.
 From `Backend/RL_Agent`:
 
 ```powershell
-..\..\.venv\Scripts\python.exe -m zipfile -t reports/ppo_training.zip
+..\..\.venv\Scripts\python.exe -m zipfile -t reports/ppo_training_002.zip
 ```
 
 Then verify that Stable-Baselines3 can load it:
 
 ```powershell
-..\..\.venv\Scripts\python.exe -c "from stable_baselines3 import PPO; model = PPO.load('reports/ppo_training.zip'); print('Model loaded successfully'); print('Observation space:', model.observation_space); print('Action space:', model.action_space)"
+..\..\.venv\Scripts\python.exe -c "from stable_baselines3 import PPO; model = PPO.load('reports/ppo_training_002.zip'); print('Model loaded successfully'); print('Observation space:', model.observation_space); print('Action space:', model.action_space)"
 ```
 
 Expected:
@@ -556,7 +556,7 @@ Compare the trained PPO agent against the rule-based baseline using the same sim
 ---
 
 
-**Current trained model:** `reports/ppo_training.zip`
+**Current trained model:** `reports/ppo_training_002.zip` (PPO Training 002, `n_envs=5`)
 
 **Public inference class:** `SmartHomeAgent`
 

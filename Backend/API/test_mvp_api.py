@@ -351,7 +351,7 @@ class TestPolicyDemo(unittest.TestCase):
         registry.policy.side_effect = PolicyUnavailableError("checkpoint missing")
         with patch.object(mvp, "_policy_registry", return_value=registry):
             code, response = mvp.policy_demo_run({
-                "policyVersion": "ppo-training-001",
+                "policyVersion": "ppo-training-002",
                 "scenario": "working_weekday",
             })
 

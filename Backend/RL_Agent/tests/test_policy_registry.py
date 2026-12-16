@@ -19,6 +19,8 @@ def test_missing_checkpoint_is_reported_without_baseline_fallback(tmp_path) -> N
         for policy in registry.policies()
         if policy["policyVersion"] == PPO_POLICY_VERSION
     )
+    assert ppo["policyVersion"] == "ppo-training-002"
+    assert ppo["label"] == "PPO Training 002 (n_envs=5)"
     assert ppo["available"] is False
     with pytest.raises(PolicyUnavailableError):
         registry.policy(PPO_POLICY_VERSION)

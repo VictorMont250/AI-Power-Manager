@@ -52,7 +52,7 @@ export function toRun(b: BackendRun): Run {
     createdAt: b.startTime ?? new Date(0).toISOString(),
     startedAt: b.startTime ?? undefined,
     completedAt: b.endTime ?? undefined,
-    // Evaluation runs tag the policy. Training runs are named after it ("ppo-training-001").
+    // Evaluation runs tag the policy. Training runs use the corresponding release name.
     policyVersion: b.tags.policyVersion ?? b.name ?? undefined,
     scenarioId: b.tags.scenario,
     stopReason: b.tags.stopReason as RunStopReason | undefined,

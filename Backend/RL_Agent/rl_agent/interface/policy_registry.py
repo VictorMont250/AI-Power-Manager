@@ -12,9 +12,9 @@ from rl_agent.env.observation_mapper import (
 from rl_agent.interface.agent import SmartHomeAgent
 
 BASELINE_POLICY_VERSION = "rule-based-baseline-v1"
-PPO_POLICY_VERSION = "ppo-training-001"
+PPO_POLICY_VERSION = "ppo-training-002"
 DEFAULT_MODEL_PATH = (
-    Path(__file__).resolve().parents[2] / "reports" / "ppo_training.zip"
+    Path(__file__).resolve().parents[2] / "reports" / "ppo_training_002.zip"
 )
 
 
@@ -52,9 +52,10 @@ class EvaluationPolicyRegistry:
     def policies(self) -> list[dict[str, Any]]:
         ppo: dict[str, Any] = {
             "policyVersion": PPO_POLICY_VERSION,
-            "label": "PPO evaluation checkpoint",
+            "label": "PPO Training 002 (n_envs=5)",
             "description": (
-                "The PPO checkpoint evaluated by evaluation/runner.py "
+                "Second PPO training release, trained with five parallel "
+                "environments and evaluated by evaluation/runner.py "
                 f"({self.model_path.name})."
             ),
             "available": self.agent is not None,
