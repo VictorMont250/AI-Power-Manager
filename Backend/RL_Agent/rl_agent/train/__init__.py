@@ -1,13 +1,13 @@
 """PPO training and experiment tracking."""
 
-from src.train.callbacks import (
+from rl_agent.train.callbacks import (
     EpisodeMetricsCallback,
     create_checkpoint_callback,
 )
-from src.train.mlflow_tracking import MLflowRun
-from src.train.model_io import load_ppo_model, save_ppo_model
-from src.train.pipeline import PPOTrainingPipeline, TrainingBlockedError
-from src.train.ppo_config import (
+from rl_agent.train.mlflow_tracking import MLflowRun
+from rl_agent.train.model_io import load_ppo_model, save_ppo_model
+from rl_agent.train.pipeline import PPOTrainingPipeline, TrainingBlockedError
+from rl_agent.train.ppo_config import (
     CheckpointConfig,
     MLflowConfig,
     PPOConfig,

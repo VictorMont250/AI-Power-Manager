@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from src.reward import (
+from rl_agent.reward import (
     DISCOMFORT_SCALE,
     DISCOMFORT_WEIGHT,
     ENERGY_COST_SCALE,

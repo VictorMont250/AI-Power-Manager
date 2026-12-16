@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from Backend.RL_Agent.src.decode.action_decoder import DecodedAction
+from Backend.RL_Agent.rl_agent.decode.action_decoder import DecodedAction
 from Backend.simulator import (
     ElectricityTariff,
     HVACTransition,

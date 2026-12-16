@@ -9,15 +9,15 @@ import pytest
 from gymnasium import spaces
 from stable_baselines3.common.callbacks import CheckpointCallback
 
-from src.train import (
+from rl_agent.train import (
     MLflowRun,
     PPOTrainingPipeline,
     TrainingBlockedError,
     load_ppo_model,
     load_ppo_config,
 )
-from src.train.callbacks import EpisodeMetricsCallback, create_checkpoint_callback
-from src.train.ppo_config import PPOConfig_from_mapping
+from rl_agent.train.callbacks import EpisodeMetricsCallback, create_checkpoint_callback
+from rl_agent.train.ppo_config import PPOConfig_from_mapping
 
 
 class TinyMultiDiscreteEnv(gym.Env[np.ndarray, np.ndarray]):

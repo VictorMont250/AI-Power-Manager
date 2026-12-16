@@ -1,6 +1,6 @@
 """Baseline policies."""
 
-from src.baseline.rule_based import (
+from rl_agent.baseline.rule_based import (
     ACTION_DIMS,
     ACTION_ORDER,
     NormalRoomTargets,

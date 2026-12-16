@@ -7,7 +7,10 @@
       "command": "${workspaceFolder}/.venv/bin/python",
       "args": ["mvp_api.py"],
       "options": {
-        "cwd": "${workspaceFolder}/Backend/API"
+        "cwd": "${workspaceFolder}/Backend/API",
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}"
+        }
       },
       "isBackground": true,
       "problemMatcher": {
@@ -66,11 +69,11 @@
       "command": "${workspaceFolder}/.venv/bin/python",
       "args": [
         "-m",
-        "src.train.cli",
+        "rl_agent.train.cli",
         "--config",
         "configs/ppo_training.yaml",
         "--env-factory",
-        "src.train.offline_environment:create_environment",
+        "rl_agent.train.offline_environment:create_environment",
         "--final-model",
         "reports/ppo_training.zip",
         "--run-name",
@@ -88,7 +91,7 @@
     {
       "label": "RL Agent: Evaluate",
       "type": "process",
-      "command": "python3",
+      "command": "${workspaceFolder}/.venv/bin/python",
       "args": ["-m", "evaluation.runner"],
       "options": {
         "cwd": "${workspaceFolder}",

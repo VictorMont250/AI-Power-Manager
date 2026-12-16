@@ -16,7 +16,7 @@ from typing import Any, TypeGuard, cast
 import numpy as np
 from gymnasium import spaces
 
-from src.env.observation_mapper import CONTINUOUS_FEATURES, FEATURE_ORDER
+from rl_agent.env.observation_mapper import CONTINUOUS_FEATURES, FEATURE_ORDER
 
 
 ROOM_IDS = ("living", "bedroom")

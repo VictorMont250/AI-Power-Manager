@@ -1,7 +1,12 @@
 "use client";
 
 import { create } from "zustand";
-import { createSession, getRunTrajectory, getSteps } from "@/lib/api";
+import {
+  createSession,
+  getPolicySteps,
+  getRunTrajectory,
+  getSteps,
+} from "@/lib/api";
 import type { EvaluationReplayStep } from "@/types/evaluation";
 import type { CreateSessionRequest, Session, StepResult } from "@/types/simulation";
 
@@ -11,7 +16,7 @@ const MAX_FRAME_SECONDS = 0.25; // ignore long gaps, for example a hidden browse
 
 type Status = "idle" | "loading" | "ready" | "error";
 type PlaybackSource =
-  | { kind: "session" }
+  | { kind: "session"; policyVersion: string }
   | { kind: "evaluation"; runId: string }
   | null;
 export type PlaybackStep = StepResult | EvaluationReplayStep;
@@ -81,7 +86,7 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
       status: "loading",
       error: null,
       session: null,
-      source: { kind: "session" },
+      source: { kind: "session", policyVersion: req.policyVersion },
       steps: [],
       cursor: 0,
       playing: false,
@@ -163,7 +168,9 @@ export const usePlayback = create<PlaybackState>((set, get) => ({
       const batch =
         source.kind === "evaluation"
           ? await getRunTrajectory(source.runId, steps.length, BATCH_SIZE)
-          : await getSteps(session.sessionId, steps.length, BATCH_SIZE);
+          : source.policyVersion === "rule-baseline-mvp-001"
+            ? await getSteps(session.sessionId, steps.length, BATCH_SIZE)
+            : await getPolicySteps(session.sessionId, steps.length, BATCH_SIZE);
       if (get().session?.sessionId !== session.sessionId) return; // a newer session replaced this one
       if (
         batch.fromStep !== steps.length ||

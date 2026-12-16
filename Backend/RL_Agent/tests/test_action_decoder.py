@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.decode.action_decoder import RawAction, decode_action
+from rl_agent.decode.action_decoder import RawAction, decode_action
 
 
 def _room(light_on: bool, mode: str, target_c: float | None) -> dict[str, object]:

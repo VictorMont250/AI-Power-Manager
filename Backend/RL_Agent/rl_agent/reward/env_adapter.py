@@ -5,7 +5,7 @@ from typing import Any
 
 from Backend.simulator.measurements import RewardIntervalMeasurements
 
-from src.reward.raw_components import (
+from rl_agent.reward.raw_components import (
     HvacRunningTransition,
     HvacUnitTransitions,
     RawRewardIntervalInputs,

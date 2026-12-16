@@ -7,14 +7,14 @@ from gymnasium import spaces
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 
-from src.decode.action_decoder import ACTION_NVECS
-from src.train.callbacks import (
+from rl_agent.decode.action_decoder import ACTION_NVECS
+from rl_agent.train.callbacks import (
     EpisodeMetricsCallback,
     MetricsLogger,
     create_checkpoint_callback,
 )
-from src.train.model_io import load_ppo_model, save_ppo_model
-from src.train.ppo_config import PPOConfig
+from rl_agent.train.model_io import load_ppo_model, save_ppo_model
+from rl_agent.train.ppo_config import PPOConfig
 
 
 class TrainingBlockedError(RuntimeError):

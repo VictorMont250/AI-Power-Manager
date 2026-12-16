@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from src.decode.action_decoder import DecodedAction, HVAC_MODES
+from rl_agent.decode.action_decoder import DecodedAction, HVAC_MODES
 
 
 _ROOMS = ("living", "bedroom")

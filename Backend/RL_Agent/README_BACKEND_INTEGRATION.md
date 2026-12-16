@@ -38,22 +38,31 @@ The expected integration flow is:
 
 The Backend should load the model once during application initialization, not on every request.
 
+The evaluation demo is integrated at
+`GET /api/mvp/policy-demo/policies`,
+`GET /api/mvp/policy-demo/scenarios`, and
+`POST /api/mvp/policy-demo/run`. It uses the shared evaluation policy registry
+and authoritative simulator. The frontend selects an available policy and
+scenario, creates a stateless playback session, and requests trajectory pages.
+The PPO checkpoint is loaded once per backend process; an unavailable model is
+reported rather than silently replaced by the baseline.
+
 ## 3. Backend integration interface
 
 ### Main public class
 
 Current implementation:
 
-`src/interface/agent.py`
+`rl_agent/interface/agent.py`
 
 Public export:
 
-`src/interface/__init__.py`
+`rl_agent/interface/__init__.py`
 
 Current import:
 
 ```python
-from src.interface import SmartHomeAgent
+from rl_agent.interface import SmartHomeAgent
 ```
 
 ### Required constructor
@@ -117,26 +126,20 @@ The values above are an example of a real inference result, not fixed output.
 
 | File | Responsibility |
 |---|---|
-| `src/interface/agent.py` | Public inference class and prediction |
-| `src/interface/__init__.py` | Public class export |
-| `src/env/observation_mapper.py` | Converts house state into model observations |
-| `src/decode/action_decoder.py` | Converts raw PPO actions into requested state and commands |
-| `src/train/offline_environment.py` | Creates the development/training simulator environment |
+| `rl_agent/interface/agent.py` | Public inference class and prediction |
+| `rl_agent/interface/__init__.py` | Public class export |
+| `rl_agent/env/observation_mapper.py` | Converts house state into model observations |
+| `rl_agent/decode/action_decoder.py` | Converts raw PPO actions into requested state and commands |
+| `rl_agent/train/offline_environment.py` | Creates the development/training simulator environment |
 | `reports/ppo_training.zip` | Current full-training model artifact |
 
-### Package import consideration
+### Package namespace
 
-The current import is:
-
-```python
-from src.interface import SmartHomeAgent
-```
-
-Both Backend and RL Agent may have a Python package named `src`. This could create import conflicts when they run in the same Python process.
-
-A unique package namespace, such as `rl_agent`, is recommended for the final integration.
-
-This is an integration consideration, not a current inference failure. The package structure should be resolved with the Backend team before final deployment.
+The RL Agent uses the unique `rl_agent` package namespace to avoid conflicts
+with generic packages named `src` when imported into the backend process.
+Install it in the shared environment with `pip install -e .` from
+`Backend/RL_Agent`; its runtime dependencies remain listed in
+`requirements.txt`.
 
 ## 4. Input and observation requirements
 
@@ -369,7 +372,7 @@ This installs the RL Agent development dependencies and the simulator package re
 ```powershell
 Push-Location .\Backend\RL_Agent
 
-..\..\.venv\Scripts\python.exe -m src.train.cli --config configs/ppo_smoke.yaml --env-factory src.train.offline_environment:create_environment --final-model reports/ppo_smoke.zip --run-name ppo-smoke-001
+..\..\.venv\Scripts\python.exe -m rl_agent.train.cli --config configs/ppo_smoke.yaml --env-factory rl_agent.train.offline_environment:create_environment --final-model reports/ppo_smoke.zip --run-name ppo-smoke-001
 
 Pop-Location
 ```
@@ -392,7 +395,7 @@ Expected model:
 ```powershell
 Push-Location .\Backend\RL_Agent
 
-..\..\.venv\Scripts\python.exe -m src.train.cli --config configs/ppo_training.yaml --env-factory src.train.offline_environment:create_environment --final-model reports/ppo_training.zip --run-name ppo-training-001
+..\..\.venv\Scripts\python.exe -m rl_agent.train.cli --config configs/ppo_training.yaml --env-factory rl_agent.train.offline_environment:create_environment --final-model reports/ppo_training.zip --run-name ppo-training-001
 
 Pop-Location
 ```
@@ -475,35 +478,34 @@ Expected:
 - PPO model loads successfully.
 - Observation and action spaces are displayed.
 
-## 10. Important integration limitations
+## 10. Integration status and limitations
 
-The current tests establish:
-- Trained model inference works.
-- The decoder generates commands.
-- A generated lighting command can be applied by the simulator.
-- A manually specified HVAC command can be applied by the simulator.
+The integration has been exercised with the real checkpoint and baseline:
+- Both policies completed 168-step evaluations through the policy-demo API.
+- Both produced lighting and HVAC commands; every recorded step passed
+  simulator validation.
+- The frontend policy/scenario catalogs, session creation, and paged PPO
+  trajectory were verified through the frontend-to-backend route chain.
+- The frontend production build and targeted Python tests passed.
 
-They do not yet establish:
-- Complete Backend API integration.
-- Frontend-to-Backend-to-Agent workflow.
-- PPO independently selecting an HVAC command and successfully applying it.
-- Production deployment or concurrent-request behavior.
-
-The Backend team should validate those integration scenarios.
+Production deployment, load testing, and concurrent-request behavior have not
+been validated. Evaluation quality still needs to be assessed against the
+project's approved performance criteria; successful execution alone is not a
+claim that PPO outperforms the baseline.
 
 ## 11. Backend integration checklist
 
-- [ ] Agree on the final Python package namespace and import strategy.
-- [ ] Make the RL Agent package and its dependencies available to Backend.
-- [ ] Confirm the `house-state-v1` input contract.
-- [ ] Confirm observation feature order and normalization.
-- [ ] Load the trained PPO model once during Backend initialization.
-- [ ] Call `SmartHomeAgent.predict()` using the current house state.
-- [ ] Validate the returned `agent-command-v1`.
-- [ ] Execute commands through Backend-owned logic.
-- [ ] Retrieve and return the updated authoritative house state.
-- [ ] Handle invalid commands and inference errors.
-- [ ] Test lighting and HVAC through the complete Backend integration.
+- [x] Agree on the final Python package namespace and import strategy (`rl_agent`).
+- [x] Make the RL Agent package and its dependencies available to Backend.
+- [x] Confirm the `house-state-v1` input contract.
+- [x] Confirm observation feature order and normalization.
+- [x] Load the trained PPO model once during Backend initialization.
+- [x] Call `SmartHomeAgent.predict()` using the current house state.
+- [x] Validate the returned action through the simulator environment.
+- [x] Execute commands through Backend-owned orchestration and the simulator.
+- [x] Retrieve and return the updated authoritative house state.
+- [x] Handle invalid policies, unavailable models, and inference errors.
+- [x] Test lighting and HVAC through the complete Backend policy-demo path.
 
 ## 12. Evaluation Team – Validation Checklist
 

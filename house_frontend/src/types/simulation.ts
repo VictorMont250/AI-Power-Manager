@@ -212,6 +212,8 @@ export const PolicyListSchema = z.object({
       policyVersion: z.string(),
       label: z.string(),
       description: z.string(),
+      available: z.boolean().optional(),
+      unavailableReason: z.string().optional(),
     }),
   ),
 });

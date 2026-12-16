@@ -8,7 +8,8 @@ per-item error isolation (section 4), deterministic seeded demo states
 """
 
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import mvp_api as mvp
 
@@ -321,6 +322,76 @@ class TestEvaluationTrajectory(unittest.TestCase):
         self.assertEqual(code, 404)
         self.assertIn("not an evaluation run", result["error"])
         read_trajectory.assert_not_called()
+
+
+class TestPolicyDemo(unittest.TestCase):
+    def test_unavailable_policy_returns_service_unavailable(self):
+        from rl_agent.interface.policy_registry import PolicyUnavailableError
+
+        registry = MagicMock()
+        registry.policy.side_effect = PolicyUnavailableError("checkpoint missing")
+        with patch.object(mvp, "_policy_registry", return_value=registry):
+            code, response = mvp.policy_demo_run({
+                "policyVersion": "ppo-training-001",
+                "scenario": "working_weekday",
+            })
+
+        self.assertEqual(code, 503)
+        self.assertEqual(response["error"], "checkpoint missing")
+
+    def test_policy_demo_returns_requested_page(self):
+        policy = MagicMock()
+        registry = MagicMock()
+        registry.policy.return_value = policy
+        env = MagicMock()
+        env.config.max_episode_steps = 5
+        steps = [{"step": index} for index in range(5)]
+        scorecard = MagicMock()
+        scorecard.as_dict.return_value = {"energy_kwh": 12.5}
+        result = SimpleNamespace(decision_trace=steps, scorecard=scorecard)
+
+        with (
+            patch.object(mvp, "_policy_registry", return_value=registry),
+            patch(
+                "evaluation.runner.run_evaluation",
+                return_value=result,
+            ) as run_evaluation,
+            patch(
+                "rl_agent.train.offline_environment.create_environment",
+                return_value=env,
+            ) as create_environment,
+        ):
+            code, response = mvp.policy_demo_run({
+                "policyVersion": "rule-based-baseline-v1",
+                "scenario": "weekend",
+                "seed": 7,
+                "from": 2,
+                "count": 2,
+                "startDate": "2026-02-01",
+            })
+
+        self.assertEqual(code, 200)
+        self.assertEqual(response["schemaVersion"], "evaluation-trajectory-v1")
+        self.assertEqual(response["steps"], steps[2:4])
+        self.assertEqual(response["fromStep"], 2)
+        self.assertEqual(response["nextStep"], 4)
+        self.assertFalse(response["done"])
+        self.assertEqual(response["scorecard"], {"energy_kwh": 12.5})
+        create_environment.assert_called_once()
+        self.assertEqual(create_environment.call_args.kwargs["profile"], "weekend")
+        self.assertEqual(run_evaluation.call_args.kwargs["max_steps"], 5)
+        env.close.assert_called_once()
+
+    def test_policy_demo_rejects_unknown_scenario_before_loading_policy(self):
+        with patch.object(mvp, "_policy_registry") as registry:
+            code, response = mvp.policy_demo_run({
+                "policyVersion": "rule-based-baseline-v1",
+                "scenario": "unknown",
+            })
+
+        self.assertEqual(code, 404)
+        self.assertIn("unknown policy-demo scenario", response["error"])
+        registry.assert_not_called()
 
 
 if __name__ == "__main__":

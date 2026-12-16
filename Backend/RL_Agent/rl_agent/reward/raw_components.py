@@ -10,7 +10,7 @@ from datetime import datetime
 from math import isclose, isfinite
 from numbers import Real
 
-from src.reward.reward import RewardComponentInputs
+from rl_agent.reward.reward import RewardComponentInputs
 
 
 AWAKE_COMFORT_MIN_C = 20.0

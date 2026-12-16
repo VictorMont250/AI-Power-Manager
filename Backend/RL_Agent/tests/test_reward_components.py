@@ -14,7 +14,7 @@ from Backend.simulator import (
     RoomMeasurement,
     SmartHomeSimulator,
 )
-from src.reward import (
+from rl_agent.reward import (
     DiscomfortInputs,
     EnergyCostInputs,
     EquipmentSwitchingInputs,

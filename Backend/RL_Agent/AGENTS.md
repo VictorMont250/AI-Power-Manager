@@ -83,7 +83,7 @@ Do not introduce alternative architectures or move existing modules without disc
 - Use `house-state-v1` as the authoritative application-state input. Map it to
   the numerical observation consumed by PPO; version this internal schema
   separately, for example as `rl-observation-v1`.
-- Implement the mapping in `src/env/observation_mapper.py`, owned by the RL
+- Implement the mapping in `rl_agent/env/observation_mapper.py`, owned by the RL
   Agent/training team. `SmartHomeEnv` calls the mapper and does not contain
   the mapping logic.
 - The observation mapper may include only fields explicitly available or

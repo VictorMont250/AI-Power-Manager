@@ -52,7 +52,7 @@ Every evaluation compares, under identical conditions:
 
 1. Fixed baseline - same settings all the time
 2. Rule-based - the data API's built-in policy `rule-based-baseline-v1`
-3. Trained agent - PPO, from `Backend/RL_Agent/src/train/`, evaluated as a
+3. Trained agent - PPO, from `Backend/RL_Agent/rl_agent/train/`, evaluated as a
    frozen, versioned policy release (MVP requirements, section 5)
 
 Comparisons are made over a full week, plus one full-year run (the API's

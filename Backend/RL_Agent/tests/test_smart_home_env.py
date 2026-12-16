@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
-from src.env import SmartHomeEnv
-from src.env.config import EnvironmentConfig, load_environment_config
+from rl_agent.env import SmartHomeEnv
+from rl_agent.env.config import EnvironmentConfig, load_environment_config
 
 
 class FakeSimulator:

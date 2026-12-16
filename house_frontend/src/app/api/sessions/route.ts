@@ -8,6 +8,7 @@ import {
 } from "@/lib/mock_session";
 import {
   BACKEND_URL,
+  backendPolicies,
   backendScenarioIds,
   runSessionId,
 } from "@/lib/backend";
@@ -32,10 +33,29 @@ export async function POST(request: Request) {
   let totalSteps: number | undefined; // the backend reports the real length with the first batch
   if (BACKEND_URL) {
     try {
-      if (!(await backendScenarioIds()).includes(scenarioId)) {
+      const [scenarioIds, policyList] = await Promise.all([
+        backendScenarioIds(),
+        backendPolicies(),
+      ]);
+      if (!scenarioIds.includes(scenarioId)) {
         return NextResponse.json(
           { error: `unknown scenario '${scenarioId}'` },
           { status: 400 },
+        );
+      }
+      const policy = policyList.policies.find(
+        (item) => item.policyVersion === policyVersion,
+      );
+      if (!policy) {
+        return NextResponse.json(
+          { error: `unknown policy '${policyVersion}'` },
+          { status: 400 },
+        );
+      }
+      if (policy.available === false) {
+        return NextResponse.json(
+          { error: policy.unavailableReason ?? "selected policy is unavailable" },
+          { status: 503 },
         );
       }
     } catch (error) {
@@ -44,7 +64,7 @@ export async function POST(request: Request) {
         { status: 502 },
       );
     }
-    sessionId = runSessionId(scenarioId, seed, startDate);
+    sessionId = runSessionId(scenarioId, seed, policyVersion, startDate);
   } else {
     if (!isMockScenario(scenarioId)) {
       return NextResponse.json(

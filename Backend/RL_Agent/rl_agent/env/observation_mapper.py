@@ -51,6 +51,14 @@ FEATURE_ORDER = (
 HVAC_MODES = ("off", "heat", "cool", "auto")
 
 
+def identity_normalization_statistics() -> tuple[dict[str, float], dict[str, float]]:
+    """Return the identity statistics used by the current training setup."""
+    return (
+        {name: 0.0 for name in CONTINUOUS_FEATURES},
+        {name: 1.0 for name in CONTINUOUS_FEATURES},
+    )
+
+
 @dataclass(frozen=True)
 class ObservationBounds:
     """Configurable development-time validation limits from observation-v1."""

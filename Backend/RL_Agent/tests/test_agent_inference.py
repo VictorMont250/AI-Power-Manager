@@ -2,12 +2,12 @@
 
 from pathlib import Path
 
-from src.interface import SmartHomeAgent
-from src.env.observation_mapper import (
+from rl_agent.interface import SmartHomeAgent
+from rl_agent.env.observation_mapper import (
     CONTINUOUS_FEATURES,
     ObservationMapper,
 )
-from src.train.offline_environment import create_environment
+from rl_agent.train.offline_environment import create_environment
 
 
 MODEL_PATH = Path("reports/ppo_training.zip")

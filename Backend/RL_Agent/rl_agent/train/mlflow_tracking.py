@@ -7,7 +7,7 @@ from typing import Any
 
 import mlflow
 
-from src.train.ppo_config import PPOConfig
+from rl_agent.train.ppo_config import PPOConfig
 
 
 class MLflowRun:

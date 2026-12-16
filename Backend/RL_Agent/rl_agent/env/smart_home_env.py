@@ -7,8 +7,8 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from src.env.config import EnvironmentConfig, load_environment_config
-from src.env.simulator import AuthoritativeSimulator
+from rl_agent.env.config import EnvironmentConfig, load_environment_config
+from rl_agent.env.simulator import AuthoritativeSimulator
 
 
 ObservationBuilder = Callable[[Any], np.ndarray]

@@ -1,7 +1,7 @@
 
 """Integration test for HVAC commands and temperature targets."""
 
-from src.train.offline_environment import create_environment
+from rl_agent.train.offline_environment import create_environment
 
 
 def test_simulator_applies_hvac_target() -> None:

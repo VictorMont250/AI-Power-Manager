@@ -4,7 +4,9 @@ Runs one policy through the simulator environment, records a trajectory
 in scorecard-v1 input format, computes the scorecard, and logs the run
 to the shared local MLflow database.
 
-Loop (identical for both policies, so the comparison is fair):
+The policy registry shared with the backend demo provides both policies.
+Each run gets an environment configured with the selected approved profile,
+initial timestamp, and the settings in the training environment config.
 
     env = create_environment()                 # Backend/RL_Agent
     obs, info = env.reset(seed=42)
@@ -19,10 +21,9 @@ Loop (identical for both policies, so the comparison is fair):
 Policy adapters
 ---------------
 - Baseline: ``RuleBasedBaseline.predict(observation, deterministic=True)``
-  returns ``(action, None)``; needs normalization means/stds mappings
-  over CONTINUOUS_FEATURES (identity stats match create_environment).
-- PPO: ``SmartHomeAgent.predict(house_state)["rawAction"]``
-  (house-state-v1 dict in, agent-command-v1 dict out; PR #24).
+  returns ``(action, None)``.
+- PPO: ``SmartHomeAgent.predict(house_state)["rawAction"]``; the agent maps
+  house-state-v1 to the trained observation schema and decodes the action.
 
 Translation (verified against main Dec 12, 2026)
 ------------------------------------------------
@@ -37,11 +38,9 @@ sleeping comfort band.
 Known gaps (documented, never hidden):
 1. hvac mode "auto" is not a scorecard-v1 mode; recorded as "fan"
    placeholder for switching counts and counted in auto_hvac_steps.
-2. create_environment() hardcodes working_weekday, 15-minute steps,
-   max 100 steps. Canonical scenarios S1-S6 are not wired to the
-   simulator yet; ``scenario`` is a logging label. 100 x 15 min = 25 h;
-   a true week at 15-minute steps is 672 steps.
-3. Identity normalization stats; no VecNormalize artifact in PR #24.
+2. The policy demo uses fixed simulator weather and tariff; changing
+   ``startDate`` changes the initial timestamp, not those inputs.
+3. Identity normalization stats; no VecNormalize artifact is saved.
 4. Scorecard JSON artifact is best-effort: a shared mlflow.db may
    store artifact paths from another machine. Metrics/tags still log.
 
@@ -399,47 +398,34 @@ def compare(results: Sequence[EvaluationResult]) -> dict[str, Any]:
 
 
 if __name__ == "__main__":  # pragma: no cover - manual run in repo checkout
-    # Expected run context: repo root, PYTHONPATH=Backend/RL_Agent:.
-    # PR #24 must be merged (or branch checked out) for SmartHomeAgent
-    # and reports/ppo_training.zip.
-    from pathlib import Path
+    from rl_agent.interface.policy_registry import (
+        BASELINE_POLICY_VERSION,
+        DEFAULT_MODEL_PATH,
+        PPO_POLICY_VERSION,
+        EvaluationPolicyRegistry,
+    )
+    from rl_agent.train.offline_environment import create_environment
 
-    from src.baseline.rule_based import RuleBasedBaseline
-    from src.env.observation_mapper import CONTINUOUS_FEATURES, ObservationMapper
-    from src.train.offline_environment import create_environment
-
-    # Identity normalization, matching create_environment()'s mapper.
-    means = {name: 0.0 for name in CONTINUOUS_FEATURES}
-    stds = {name: 1.0 for name in CONTINUOUS_FEATURES}
-
+    registry = EvaluationPolicyRegistry(DEFAULT_MODEL_PATH)
     results = []
     baseline_result = run_evaluation(
         create_environment(),
-        baseline_policy(
-            RuleBasedBaseline(normalization_means=means, normalization_stds=stds)
-        ),
-        policy_version="rule-based-baseline-v1",
+        registry.policy(BASELINE_POLICY_VERSION),
+        policy_version=BASELINE_POLICY_VERSION,
         scenario="working_weekday",
     )
     results.append(baseline_result)
 
-    model_path = Path("Backend/RL_Agent/reports/ppo_training.zip")
-    if model_path.is_file():
-        from src.interface.agent import SmartHomeAgent
-
-        agent = SmartHomeAgent(
-            model_path,
-            ObservationMapper(normalization_means=means, normalization_stds=stds),
-        )
+    if registry.agent is not None:
         ppo_result = run_evaluation(
             create_environment(),
-            ppo_policy(agent),
-            policy_version="ppo-training-001",
+            registry.policy(PPO_POLICY_VERSION),
+            policy_version=PPO_POLICY_VERSION,
             scenario="working_weekday",
         )
         results.append(ppo_result)
     else:
-        print(f"PPO model not found at {model_path}; baseline only.")
+        print(f"{registry.ppo_error}; baseline only.")
 
     for result in results:
         run_id = log_to_mlflow(result)

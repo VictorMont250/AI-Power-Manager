@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 
-from src.train.ppo_config import PPOConfig
+from rl_agent.train.ppo_config import PPOConfig
 
 
 class MetricsLogger(Protocol):

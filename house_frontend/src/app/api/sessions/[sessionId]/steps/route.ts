@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import type { EvaluationReplayStep } from "@/types/evaluation";
 import type { StepResult, StepsBatch } from "@/types/simulation";
 import { getMockRun, parseMockSessionId } from "@/lib/mock_session";
 import {
   BACKEND_URL,
+  fetchPolicyDemoRun,
   fetchRun,
   parseRunSessionId,
 } from "@/lib/backend";
@@ -43,6 +45,26 @@ export async function GET(request: Request, { params }: Context) {
   const mock = parseMockSessionId(sessionId);
   if (run && BACKEND_URL) {
     try {
+      if (run.policyVersion !== "rule-baseline-mvp-001") {
+        const result = await fetchPolicyDemoRun(
+          run.policyVersion,
+          run.scenario,
+          run.seed,
+          from,
+          count,
+          run.startDate,
+        );
+        const policySteps: EvaluationReplayStep[] = result.steps;
+        return NextResponse.json({
+          sessionId,
+          fromStep: result.fromStep,
+          steps: policySteps,
+          nextStep: result.nextStep,
+          done: result.done,
+          totalSteps: result.totalSteps,
+          dataNotice: result.dataNotice,
+        });
+      }
       const result = await fetchRun(run.scenario, run.seed, from, count, run.startDate);
       totalSteps = result.totalSteps;
       // The backend does not stop at the end of the run, so drop anything past it.

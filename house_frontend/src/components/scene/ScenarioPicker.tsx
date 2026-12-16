@@ -6,7 +6,7 @@ import { usePlayback } from "@/state/playback";
 import { btnPrimary, field } from "@/components/ui/styles";
 import type { PolicyList, ScenarioList } from "@/types/simulation";
 
-export const DEFAULT_POLICY = "rule-baseline-mvp-001";
+export const DEFAULT_POLICY = "rule-based-baseline-v1";
 
 function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -38,7 +38,8 @@ export default function ScenarioPicker() {
     getPolicies()
       .then((list) => {
         setPolicies(list.policies);
-        if (list.policies[0]) setPolicyVersion(list.policies[0].policyVersion);
+        const available = list.policies.find((policy) => policy.available !== false);
+        setPolicyVersion(available?.policyVersion ?? "");
       })
       .catch((e: Error) => setLoadError(e.message));
   }, []);
@@ -59,7 +60,12 @@ export default function ScenarioPicker() {
       <Labeled label="Policy">
         <select className={field} value={policyVersion} onChange={(e) => setPolicyVersion(e.target.value)}>
           {policies.map((p) => (
-            <option key={p.policyVersion} value={p.policyVersion} title={p.description}>
+            <option
+              key={p.policyVersion}
+              value={p.policyVersion}
+              disabled={p.available === false}
+              title={p.unavailableReason ?? p.description}
+            >
               {p.label}
             </option>
           ))}
@@ -78,7 +84,7 @@ export default function ScenarioPicker() {
       </Labeled>
       <button
         className={btnPrimary}
-        disabled={!scenarioId || status === "loading"}
+        disabled={!scenarioId || !policyVersion || status === "loading"}
         onClick={() =>
           void usePlayback.getState().start({
             policyVersion,

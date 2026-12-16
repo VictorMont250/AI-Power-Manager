@@ -10,9 +10,9 @@ from typing import Any
 
 from stable_baselines3.common.monitor import Monitor
 
-from src.train.mlflow_tracking import MLflowRun
-from src.train.pipeline import PPOTrainingPipeline
-from src.train.ppo_config import load_ppo_config
+from rl_agent.train.mlflow_tracking import MLflowRun
+from rl_agent.train.pipeline import PPOTrainingPipeline
+from rl_agent.train.ppo_config import load_ppo_config
 
 
 EnvironmentFactory = Callable[[], Any]

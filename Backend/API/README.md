@@ -106,9 +106,71 @@ rejected with HTTP 400 and a descriptive error message.
 | `GET /api/v1/control?plan=tou` | Rule-based control recommendations (pre-heat / setback / hold) with savings estimate |
 | `GET /api/v1/model` | ML model metadata + test-set metrics |
 | `GET /api/v1/predict?date=2026-12-07&plan=tou` | ML prediction vs physics model, hourly and totals |
+| `GET /api/mvp/policy-demo/policies` | Evaluation baseline and PPO policy versions, including availability |
+| `GET /api/mvp/policy-demo/scenarios` | Approved simulator occupancy profiles available for policy playback |
+| `POST /api/mvp/policy-demo/run` | Deterministically replay one selected evaluation policy in the authoritative simulator |
 
 Tariff plans: `standard`, `tou` (Time-of-Use pilot), `tod` (Time-of-Day).
 Scenarios: `routine`, `home`, `travel` (default `routine`).
+
+## MVP policy-demo API
+
+The policy demo is a separate, versioned contract from the legacy `/api/v1/*`
+data simulator and the original `/api/mvp/demo/run`. It runs the evaluation
+baseline (`rule-based-baseline-v1`) or the configured PPO checkpoint
+(`ppo-training-001`) through the same `Backend.simulator` environment used by
+evaluation. The PPO model is loaded once when the backend starts. A missing or
+unloadable checkpoint is reported as unavailable; it never silently falls back
+to the baseline.
+
+`GET /api/mvp/policy-demo/policies` returns `{ "policies": [...] }`; each policy
+has `policyVersion`, `label`, `description`, and `available`, with
+`unavailableReason` when it cannot be selected. `GET
+/api/mvp/policy-demo/scenarios` returns the simulator's approved
+`working_weekday`, `weekend`, and `stay_at_home` profiles.
+
+To run this backend locally, install the RL Agent requirements from the
+repository root:
+
+```bash
+cd Backend/RL_Agent
+../../.venv/bin/python -m pip install -r requirements.txt
+```
+
+Then start it from `Backend/API` with the repository root on `PYTHONPATH` so
+the evaluation runner can be imported:
+
+```bash
+PYTHONPATH=../.. ../../.venv/bin/python mvp_api.py
+```
+
+`POST /api/mvp/policy-demo/run` accepts JSON:
+
+```json
+{
+  "policyVersion": "ppo-training-001",
+  "scenario": "working_weekday",
+  "seed": 42,
+  "from": 0,
+  "count": 24,
+  "startDate": "2026-01-15"
+}
+```
+
+`from` defaults to 0; `count` defaults to 24 and is limited to 1–168. The
+response uses `evaluation-trajectory-v1`, including the recorded observation,
+decision, before/after state, reward, energy/cost when available, scorecard,
+and paging metadata. Pages are stateless and deterministic: the backend
+replays the selected policy from the seeded initial state and returns the
+requested window. `startDate`, when supplied, sets the initial UTC calendar
+date at 07:00; this environment uses its configured fixed weather and tariff,
+not live data. The seed is recorded and passed to the simulator.
+
+Requests are UTF-8 JSON. Invalid request fields return HTTP 400, an unsupported
+policy or scenario returns 404, an unavailable PPO model returns 503, and
+simulator/inference failures return HTTP 500. Errors use
+`{ "error": "<description>" }`; a failed transition is never returned as a
+successful step.
 
 ### Commands example (§3.5)
 

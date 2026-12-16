@@ -6,8 +6,8 @@ from typing import Any
 
 from stable_baselines3 import PPO
 
-from src.env.observation_mapper import ObservationMapper
-from src.decode.action_decoder import decode_action
+from rl_agent.env.observation_mapper import ObservationMapper
+from rl_agent.decode.action_decoder import decode_action
 
 
 class SmartHomeAgent:

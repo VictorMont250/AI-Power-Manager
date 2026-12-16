@@ -7,7 +7,7 @@ from typing import Any, Mapping
 
 import yaml
 
-from src.decode.action_decoder import ACTION_NVECS
+from rl_agent.decode.action_decoder import ACTION_NVECS
 
 
 @dataclass(frozen=True)

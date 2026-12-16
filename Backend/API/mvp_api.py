@@ -29,6 +29,7 @@ import urllib.parse
 from urllib.parse import parse_qs
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
 
 import api as core
 
@@ -958,6 +959,151 @@ def evaluation_trajectory(run_id, from_step=0, count=24):
     }
 
 
+POLICY_DEMO_SCENARIOS = (
+    {
+        "id": "working_weekday",
+        "name": "Working weekday",
+        "description": "Approved working-weekday occupancy and activity profile.",
+    },
+    {
+        "id": "weekend",
+        "name": "Weekend",
+        "description": "Approved weekend occupancy and activity profile.",
+    },
+    {
+        "id": "stay_at_home",
+        "name": "Stay at home",
+        "description": "Approved stay-at-home occupancy and activity profile.",
+    },
+)
+POLICY_DEMO_START_DATE = date(2026, 1, 15)
+POLICY_DEMO_STEP_HOUR = 7
+_POLICY_REGISTRY = None
+_POLICY_REGISTRY_LOCK = Lock()
+
+
+def _policy_registry():
+    """Return the process-wide policy registry, loading the PPO once."""
+    global _POLICY_REGISTRY
+    with _POLICY_REGISTRY_LOCK:
+        if _POLICY_REGISTRY is None:
+            from rl_agent.interface.policy_registry import EvaluationPolicyRegistry
+
+            _POLICY_REGISTRY = EvaluationPolicyRegistry()
+        return _POLICY_REGISTRY
+
+
+def policy_demo_policies():
+    """Policies available to the authoritative simulator demo."""
+    return {"policies": _policy_registry().policies()}
+
+
+def policy_demo_scenarios():
+    """Approved simulator occupancy profiles available to the policy demo."""
+    return {"scenarios": list(POLICY_DEMO_SCENARIOS)}
+
+
+def policy_demo_run(body):
+    """Replay a selected evaluation policy in the authoritative simulator."""
+    from rl_agent.interface.policy_registry import PolicyUnavailableError
+
+    if not isinstance(body, dict):
+        return 400, {"error": "request body must be an object"}
+    policy_version = body.get("policyVersion")
+    if not isinstance(policy_version, str) or not policy_version:
+        return 400, {"error": "'policyVersion' is required"}
+
+    scenario = body.get("scenario", "working_weekday")
+    if not isinstance(scenario, str):
+        return 400, {"error": "'scenario' must be a string"}
+    if scenario not in {item["id"] for item in POLICY_DEMO_SCENARIOS}:
+        return 404, {"error": "unknown policy-demo scenario '%s'" % scenario}
+
+    seed = body.get("seed", DEMO_SEED)
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        return 400, {"error": "'seed' must be an integer"}
+    from_step = body.get("from", 0)
+    if isinstance(from_step, bool) or not isinstance(from_step, int) or from_step < 0:
+        return 400, {"error": "'from' must be a non-negative integer"}
+    count = body.get("count", 24)
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_RUN_STEPS:
+        return 400, {
+            "error": "'count' must be an integer from 1 to %d" % MAX_RUN_STEPS
+        }
+    if from_step > MAX_RUN_STEPS:
+        return 400, {"error": "'from' must not exceed %d" % MAX_RUN_STEPS}
+
+    start_date_value = body.get("startDate")
+    if start_date_value is None:
+        start_date = POLICY_DEMO_START_DATE
+    elif (
+        not isinstance(start_date_value, str)
+        or len(start_date_value) != 10
+        or start_date_value[4] != "-"
+        or start_date_value[7] != "-"
+    ):
+        return 400, {"error": "'startDate' must use YYYY-MM-DD"}
+    else:
+        try:
+            start_date = date.fromisoformat(start_date_value)
+        except ValueError:
+            return 400, {"error": "'startDate' must use YYYY-MM-DD"}
+
+    registry = _policy_registry()
+    try:
+        policy = registry.policy(policy_version)
+    except KeyError:
+        return 404, {"error": "unsupported policyVersion '%s'" % policy_version}
+    except PolicyUnavailableError as exc:
+        return 503, {"error": str(exc)}
+
+    from evaluation.runner import run_evaluation
+    from rl_agent.train.offline_environment import create_environment
+
+    initial_timestamp = datetime(
+        start_date.year,
+        start_date.month,
+        start_date.day,
+        POLICY_DEMO_STEP_HOUR,
+        tzinfo=timezone.utc,
+    )
+    env = create_environment(
+        profile=scenario,
+        initial_timestamp=initial_timestamp,
+        time_zone="UTC",
+    )
+    try:
+        result = run_evaluation(
+            env,
+            policy,
+            policy_version=policy_version,
+            scenario=scenario,
+            seed=seed,
+            max_steps=env.config.max_episode_steps,
+        )
+    finally:
+        env.close()
+
+    total_steps = len(result.decision_trace)
+    next_step = min(from_step + count, total_steps)
+    return 200, {
+        "schemaVersion": "evaluation-trajectory-v1",
+        "policyVersion": policy_version,
+        "scenario": scenario,
+        "seed": seed,
+        "scorecard": result.scorecard.as_dict(),
+        "fromStep": from_step,
+        "nextStep": next_step,
+        "totalSteps": total_steps,
+        "done": next_step >= total_steps,
+        "dataNotice": (
+            "Policy demo: recorded from the authoritative simulator with "
+            "fixed weather and tariff; not live sensor data."
+        ),
+        "steps": result.decision_trace[from_step:next_step],
+    }
+
+
 # --------------------------------------------------------------------------
 # HTTP surface
 # --------------------------------------------------------------------------
@@ -992,7 +1138,12 @@ class H(BaseHTTPRequestHandler):
                                                     "inference-batch-v1",
                                                     "demo-step-v1",
                                                     "demo-run-v1",
+                                                    "evaluation-trajectory-v1",
                                                     "runs-v1", "run-v1"]})
+            if u.path == "/api/mvp/policy-demo/policies":
+                return self._send(200, policy_demo_policies())
+            if u.path == "/api/mvp/policy-demo/scenarios":
+                return self._send(200, policy_demo_scenarios())
             if u.path == "/api/mvp/policies":
                 return self._send(200, {"policies": policies()})
             if u.path == "/api/mvp/scenarios":
@@ -1053,6 +1204,9 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/mvp/demo/run":
                 code, obj = run_loop(body)
                 return self._send(code, obj)
+            if u.path == "/api/mvp/policy-demo/run":
+                code, obj = policy_demo_run(body)
+                return self._send(code, obj)
             return self._send(404, {"error": "not found", "path": u.path})
         except Exception as e:
             return self._send(500, {"error": str(e)})
@@ -1060,5 +1214,12 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("MLflow: " + unpack_mlflow_zip(), flush=True)
+    for policy in policy_demo_policies()["policies"]:
+        if not policy["available"]:
+            print(
+                "Policy unavailable: %s (%s)"
+                % (policy["policyVersion"], policy["unavailableReason"]),
+                flush=True,
+            )
     port = int(os.environ.get("MVP_API_PORT", "8138"))
     ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()

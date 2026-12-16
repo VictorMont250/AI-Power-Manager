@@ -20,7 +20,7 @@ run recorded in MLflow (run IDs listed under Run information).
 - MLflow run IDs: baseline `b0d8573c561c45d38e885849bf905b0e`,
   PPO `e2bc9f7647cd4ef9b0ab622f350f53f3`
 - Test verification on same commit: 226/229 Python tests passed
-  (3 failures in RL_Agent: stale `src.eval`/`src.release` import test,
+  (3 failures in RL_Agent: stale `rl_agent.eval`/`rl_agent.release` import test,
   EpisodeMetricsCallback `model` attribute); frontend `npm run build`
   passed.
 

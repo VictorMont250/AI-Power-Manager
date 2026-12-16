@@ -1,6 +1,6 @@
 """Standalone SmartHome reward calculation."""
 
-from src.reward.reward import (
+from rl_agent.reward.reward import (
     DISCOMFORT_SCALE,
     DISCOMFORT_WEIGHT,
     ENERGY_COST_SCALE,
@@ -15,14 +15,14 @@ from src.reward.reward import (
     RewardComponentInputs,
     calculate_reward,
 )
-from src.reward.env_adapter import (
+from rl_agent.reward.env_adapter import (
     MissingRewardMeasurementsError,
     RewardInputBuilder,
     convert_simulator_reward_measurements,
     mock_reward_input_builder,
     simulator_reward_input_builder,
 )
-from src.reward.raw_components import (
+from rl_agent.reward.raw_components import (
     AWAKE_COMFORT_MAX_C,
     AWAKE_COMFORT_MIN_C,
     SLEEPING_COMFORT_MAX_C,

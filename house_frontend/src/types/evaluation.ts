@@ -38,3 +38,14 @@ export const EvaluationTrajectoryBatchSchema = z.object({
 export type EvaluationTrajectoryBatch = z.infer<
   typeof EvaluationTrajectoryBatchSchema
 >;
+
+export const EvaluationStepsBatchSchema = z.object({
+  sessionId: z.string(),
+  fromStep: z.number().int().nonnegative(),
+  steps: z.array(EvaluationReplayStepSchema),
+  nextStep: z.number().int().nonnegative(),
+  totalSteps: z.number().int().positive(),
+  done: z.boolean(),
+  dataNotice: z.string(),
+});
+export type EvaluationStepsBatch = z.infer<typeof EvaluationStepsBatchSchema>;

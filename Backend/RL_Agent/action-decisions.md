@@ -115,7 +115,7 @@ the decoded decision for traceability.
   and development mock still require explicit injection. This development
   configuration does not make the mock authoritative or settle the public
   command contract.
-  [`src/decode/action_decoder.py`](src/decode/action_decoder.py) still returns
+  [`rl_agent/decode/action_decoder.py`](rl_agent/decode/action_decoder.py) still returns
   recommendations only; the mock applies them under its documented provisional
   interface.
 
@@ -170,10 +170,10 @@ most one command per room/control.
   `MultiDiscrete`, but its action translator remains identity unless injected.
   The decoder, observation mapper, and mock are wired through explicit
   development configuration:
-  [`smart_home_env.py`](src/env/smart_home_env.py).
-- [`src/decode/action_decoder.py`](src/decode/action_decoder.py) implements the
+  [`smart_home_env.py`](rl_agent/env/smart_home_env.py).
+- [`rl_agent/decode/action_decoder.py`](rl_agent/decode/action_decoder.py) implements the
   internal decoder, which is wired through the explicit development
-  configuration with [`src/env/mock_simulator.py`](src/env/mock_simulator.py).
+  configuration with [`rl_agent/env/mock_simulator.py`](rl_agent/env/mock_simulator.py).
   No authoritative simulator integration exists.
 - The API README documents `targetC` as optional within 16–28 °C, and the API
   validator enforces the inclusive bounds but no increment

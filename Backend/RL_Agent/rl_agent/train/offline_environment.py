@@ -12,13 +12,13 @@ from Backend.simulator import (
     RoomDynamicsConfig,
     SmartHomeSimulator,
 )
-from src.decode.action_decoder import ACTION_NVECS, decode_action
-from src.env.observation_mapper import (
-    CONTINUOUS_FEATURES,
+from rl_agent.decode.action_decoder import ACTION_NVECS, decode_action
+from rl_agent.env.observation_mapper import (
     ObservationMapper,
+    identity_normalization_statistics,
 )
-from src.env.config import load_environment_config
-from src.env.smart_home_env import SmartHomeEnv
+from rl_agent.env.config import load_environment_config
+from rl_agent.env.smart_home_env import SmartHomeEnv
 
 
 THERMAL_RESISTANCE = 2.0
@@ -28,7 +28,12 @@ COOLING_POWER_WATTS = 2000.0
 HVAC_ELECTRICAL_POWER_WATTS = 2000.0
 LIGHTING_POWER_WATTS = 10.0
 ELECTRICITY_PRICE_CAD_PER_KWH = 0.2
-def create_environment() -> SmartHomeEnv:
+def create_environment(
+    profile: str = "working_weekday",
+    *,
+    initial_timestamp: datetime | None = None,
+    time_zone: str = "UTC",
+) -> SmartHomeEnv:
     """Create the authoritative two-room offline training environment."""
 
     environment_config = load_environment_config(
@@ -48,18 +53,13 @@ def create_environment() -> SmartHomeEnv:
             "bedroom": room_dynamics,
         },
         schedule=HouseholdSchedule(
-            HouseholdScheduleConfig("working_weekday", "UTC")
+            HouseholdScheduleConfig(profile, time_zone)
         ),
         tariff=ElectricityTariff(
             rate_cad_per_kwh=ELECTRICITY_PRICE_CAD_PER_KWH
         ),
-        initial_timestamp=datetime(
-            2026,
-            1,
-            15,
-            7,
-            tzinfo=timezone.utc,
-        ),
+        initial_timestamp=initial_timestamp
+        or datetime(2026, 1, 15, 7, tzinfo=timezone.utc),
         initial_outdoor_temperature_c=5.0,
         step_duration_minutes=environment_config.step_duration_minutes,
         hvac_power_watts=HVAC_ELECTRICAL_POWER_WATTS,
@@ -68,13 +68,10 @@ def create_environment() -> SmartHomeEnv:
         initial_hvac_target_temperature_c=20.0,
         max_episode_steps=environment_config.max_episode_steps,
     )
+    normalization_means, normalization_stds = identity_normalization_statistics()
     observation_mapper = ObservationMapper(
-        normalization_means={
-            name: 0.0 for name in CONTINUOUS_FEATURES
-        },
-        normalization_stds={
-            name: 1.0 for name in CONTINUOUS_FEATURES
-        },
+        normalization_means=normalization_means,
+        normalization_stds=normalization_stds,
     )
     return SmartHomeEnv(
         config=environment_config,

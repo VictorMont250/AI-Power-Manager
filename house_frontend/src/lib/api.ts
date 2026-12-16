@@ -3,6 +3,8 @@ import { RunMetricsSchema } from "@/types/metrics";
 import type { RunMetrics } from "@/types/metrics";
 import { EvaluationTrajectoryBatchSchema } from "@/types/evaluation";
 import type { EvaluationTrajectoryBatch } from "@/types/evaluation";
+import { EvaluationStepsBatchSchema } from "@/types/evaluation";
+import type { EvaluationStepsBatch } from "@/types/evaluation";
 import { mockRuns } from "@/lib/mock_data";
 import type { Run } from "@/types/run";
 import {
@@ -22,10 +24,9 @@ import type {
 } from "@/types/simulation";
 
 /**
- * The only place the app talks to the backend.
- * Pages and components call these functions and never use fetch directly,
- * so swapping the mock for the real backend changes this file and the two
- * route handlers under src/app/api, nothing else.
+ * Typed browser-side API helpers. Components use these functions instead of
+ * issuing transport requests directly; server route handlers proxy backend
+ * calls through src/lib/backend.ts.
  */
 
 /* ---------- runs (still mock data; swap the bodies when the backend exists) ---------- */
@@ -80,6 +81,18 @@ export function getSteps(
   return request(
     `/sessions/${id}/steps?from=${fromStep}&count=${count}`,
     StepsBatchSchema,
+  );
+}
+
+export function getPolicySteps(
+  sessionId: string,
+  fromStep: number,
+  count: number,
+): Promise<EvaluationStepsBatch> {
+  const id = encodeURIComponent(sessionId);
+  return request(
+    `/sessions/${id}/steps?from=${fromStep}&count=${count}`,
+    EvaluationStepsBatchSchema,
   );
 }
 

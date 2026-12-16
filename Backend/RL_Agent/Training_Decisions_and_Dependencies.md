@@ -43,7 +43,7 @@ Status meanings:
 The RL training environment uses a 60-minute simulator interval and a
 168-step episode, representing one simulated week. These are configured in
 [`configs/training_environment.yaml`](configs/training_environment.yaml) and
-consumed by `src/train/offline_environment.py`. The factory passes the
+consumed by `rl_agent/train/offline_environment.py`. The factory passes the
 interval to `SmartHomeSimulator` and supplies the episode limit through the
 existing `reset(options={"max_episode_steps": N})` adapter path. PPO's
 `total_timesteps` remains a separate aggregate training budget.
@@ -86,7 +86,7 @@ not document a persistent, seeded reset/step interface for a Gymnasium
 adapter. It must not be assumed to be the authoritative simulator interface
 without confirmation.
 
-For local development, [`src/env/mock_simulator.py`](src/env/mock_simulator.py)
+For local development, [`rl_agent/env/mock_simulator.py`](rl_agent/env/mock_simulator.py)
 provides a deterministic, explicitly provisional simulator double. Its seeded
 state and simple transition heuristics support Gymnasium and observation-mapper
 development only. It does not resolve this missing dependency and must not be
@@ -396,7 +396,7 @@ for every decision in MVP section 10.
 ## Decisions already resolved by the authoritative MVP
 
 - The observation mapper location and ownership are resolved for the RL Agent:
-  `src/env/observation_mapper.py` belongs to the RL Agent/training team.
+  `rl_agent/env/observation_mapper.py` belongs to the RL Agent/training team.
   It converts the authoritative simulator state to the approved numerical
   policy observation; `SmartHomeEnv` calls the mapper without containing
   mapping logic.

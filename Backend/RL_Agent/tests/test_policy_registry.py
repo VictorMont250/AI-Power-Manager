@@ -1,0 +1,64 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from rl_agent.interface.policy_registry import (
+    BASELINE_POLICY_VERSION,
+    PPO_POLICY_VERSION,
+    EvaluationPolicyRegistry,
+    PolicyUnavailableError,
+)
+from rl_agent.train.offline_environment import create_environment
+
+
+def test_missing_checkpoint_is_reported_without_baseline_fallback(tmp_path) -> None:
+    registry = EvaluationPolicyRegistry(tmp_path / "missing.zip")
+
+    ppo = next(
+        policy
+        for policy in registry.policies()
+        if policy["policyVersion"] == PPO_POLICY_VERSION
+    )
+    assert ppo["available"] is False
+    with pytest.raises(PolicyUnavailableError):
+        registry.policy(PPO_POLICY_VERSION)
+
+    assert registry.policies()[0]["policyVersion"] == BASELINE_POLICY_VERSION
+    assert registry.policy(BASELINE_POLICY_VERSION)
+
+
+def test_baseline_policy_action_is_accepted_by_authoritative_environment(
+) -> None:
+    env = create_environment()
+    try:
+        observation, _info = env.reset(seed=42)
+        house_state = env.simulator.get_house_state_v1()
+        policy = EvaluationPolicyRegistry("missing.zip").policy(
+            BASELINE_POLICY_VERSION
+        )
+
+        _observation, _reward, _terminated, _truncated, info = env.step(
+            policy(observation, house_state)
+        )
+
+        assert info["translated_command"] is not None
+    finally:
+        env.close()
+
+
+def test_environment_factory_uses_selected_profile_and_initial_timestamp() -> None:
+    initial_timestamp = datetime(2026, 1, 17, 7, tzinfo=timezone.utc)
+    env = create_environment(
+        profile="weekend",
+        initial_timestamp=initial_timestamp,
+        time_zone="UTC",
+    )
+    try:
+        env.reset(seed=42)
+        state = env.simulator.get_house_state_v1()
+
+        assert env.simulator.schedule.config.profile == "weekend"
+        assert state["simulation"]["timestamp"] == initial_timestamp.isoformat()
+        assert state["simulation"]["timeZone"] == "UTC"
+    finally:
+        env.close()
