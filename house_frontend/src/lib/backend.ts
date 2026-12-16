@@ -7,7 +7,7 @@ import type { EvaluationTrajectoryBatch } from "@/types/evaluation";
 
 /**
  * Server-side only: used by the route handlers under src/app/api.
- * Set BACKEND_URL (for example http://localhost:8138) to talk to the real
+ * Set BACKEND_URL (for example http://127.0.0.1:8138) to talk to the real
  * backend. Leave it unset to use the mock data.
  */
 

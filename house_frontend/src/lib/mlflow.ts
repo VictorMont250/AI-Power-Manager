@@ -61,7 +61,17 @@ export function toRun(b: BackendRun): Run {
 }
 
 async function get<T>(path: string): Promise<{ status: number; json: T }> {
-  const response = await fetch(`${BACKEND_URL}${path}`, { cache: "no-store" });
+  const url = `${BACKEND_URL}${path}`;
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: "no-store" });
+  } catch (error) {
+    throw new Error(
+      `Could not reach the Backend at ${BACKEND_URL || "(BACKEND_URL is unset)"}. ` +
+        "Start the Backend: dev task and confirm it reports that it is serving.",
+      { cause: error },
+    );
+  }
   return { status: response.status, json: (await response.json()) as T };
 }
 
